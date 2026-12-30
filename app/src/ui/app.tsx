@@ -3432,6 +3432,8 @@ export class App extends React.Component<IAppProps, IAppState> {
         onSelectionChanged={this.onSelectionChanged}
         repositories={repositories}
         recentRepositories={this.state.recentRepositories}
+        favoriteRepositoryIds={this.state.favoriteRepositoryIds}
+        onSetRepositoryFavorite={this.onSetRepositoryFavorite}
         localRepositoryStateLookup={this.state.localRepositoryStateLookup}
         askForConfirmationOnRemoveRepository={
           this.state.askForConfirmationOnRepositoryRemoval
@@ -3601,6 +3603,13 @@ export class App extends React.Component<IAppProps, IAppState> {
     )
   }
 
+  private onSetRepositoryFavorite = (
+    repository: Repository,
+    favorite: boolean
+  ) => {
+    this.props.dispatcher.setRepositoryFavorite(repository, favorite)
+  }
+
   private onRepositoryToolbarButtonContextMenu = () => {
     const repository = this.state.selectedState?.repository
     if (repository === undefined) {
@@ -3630,6 +3639,8 @@ export class App extends React.Component<IAppProps, IAppState> {
     }
 
     const items = generateRepositoryListContextMenu({
+      isFavorite: this.state.favoriteRepositoryIds.has(repository.id),
+      onSetRepositoryFavorite: this.onSetRepositoryFavorite,
       onRemoveRepository: this.removeRepository,
       onShowRepository: this.showRepository,
       onOpenInShell: this.openInShell,

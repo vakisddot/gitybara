@@ -1,11 +1,12 @@
 import assert from 'node:assert'
 import { after, before, describe, it, mock } from 'node:test'
 import type { AppStore } from '../../../src/lib/stores/app-store'
+import { getNumberArray } from '../../../src/lib/local-storage'
 import type { TestStatsDatabase } from '../../helpers/databases/test-stats-database'
 import { CloningRepository } from '../../../src/models/cloning-repository'
 import { Repository } from '../../../src/models/repository'
 
-describe('AppStore repository indicators', () => {
+describe('AppStore repository list', () => {
   let appStore: AppStore
   let statsDb: TestStatsDatabase | undefined
 
@@ -19,6 +20,7 @@ describe('AppStore repository indicators', () => {
       namedExports: {
         ...(await import('../../../src/ui/main-process-proxy')),
         getAppMenu: () => {},
+        updateMenuState: () => {},
       },
     })
     const { AppStore } = await import('../../../src/lib/stores/app-store')
@@ -78,6 +80,28 @@ describe('AppStore repository indicators', () => {
       notificationsStore,
       new CopilotStore(stores.accountsStore)
     )
+  })
+
+  it('persists favorites by local ID and clears them on removal', async t => {
+    const first = new Repository('/first/repo', 1, null, false)
+    const second = new Repository('/second/repo', 2, null, false)
+    const store = appStore['repositoriesStore']
+    t.mock.method(store, 'removeRepository', async () => {})
+    t.mock.method(store, 'getAll', async () => [])
+    t.after(() => localStorage.removeItem('favorite-repositories'))
+
+    appStore._setRepositoryFavorite(first, true)
+    const initial = appStore.getState().favoriteRepositoryIds
+    appStore._setRepositoryFavorite(second, true)
+    appStore._setRepositoryFavorite(second, true)
+    assert.deepStrictEqual([...initial], [1])
+    assert.deepStrictEqual(getNumberArray('favorite-repositories'), [1, 2])
+
+    appStore._setRepositoryFavorite(second, false)
+    assert.deepStrictEqual(getNumberArray('favorite-repositories'), [1])
+    await appStore._removeRepository(first, false)
+    assert.equal(appStore.getState().favoriteRepositoryIds.size, 0)
+    assert.deepStrictEqual(getNumberArray('favorite-repositories'), [])
   })
 
   it('excludes the selected repository when its instance has changed', () => {

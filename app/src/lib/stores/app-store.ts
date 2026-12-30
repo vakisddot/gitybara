@@ -476,6 +476,7 @@ const LastSelectedRepositoryIDKey = 'last-selected-repository-id'
  */
 const MaxPullRequestLookups = 10
 
+const FavoriteRepositoriesKey = 'favorite-repositories'
 const RecentRepositoriesKey = 'recently-selected-repositories'
 /**
  *  maximum number of repositories shown in the "Recent" repositories group
@@ -619,6 +620,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
   private accounts: ReadonlyArray<Account> = new Array<Account>()
   private repositories: ReadonlyArray<Repository> = new Array<Repository>()
   private recentRepositories: ReadonlyArray<number> = new Array<number>()
+  private favoriteRepositoryIds: ReadonlySet<number> = new Set()
 
   private selectedRepository: Repository | CloningRepository | null = null
 
@@ -1292,6 +1294,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
       accounts: this.accounts,
       repositories,
       recentRepositories: this.recentRepositories,
+      favoriteRepositoryIds: this.favoriteRepositoryIds,
       localRepositoryStateLookup: this.localRepositoryStateLookup,
       windowState: this.windowState,
       windowZoomFactor: this.windowZoomFactor,
@@ -2534,6 +2537,9 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
     this.accounts = accounts
     this.repositories = repositories
+    this.favoriteRepositoryIds = new Set(
+      getNumberArray(FavoriteRepositoriesKey)
+    )
     this.statsStore.setUsesShortLivedToken(
       accounts.some(account => this.accountsStore.isRefreshable(account))
     )
@@ -5122,6 +5128,24 @@ export class AppStore extends TypedBaseStore<IAppState> {
     this.emitUpdate()
 
     return Promise.resolve()
+  }
+
+  /** This shouldn't be called directly. See `Dispatcher`. */
+  public _setRepositoryFavorite(repository: Repository, favorite: boolean) {
+    if (this.favoriteRepositoryIds.has(repository.id) === favorite) {
+      return
+    }
+
+    const ids = new Set(this.favoriteRepositoryIds)
+    if (favorite) {
+      ids.add(repository.id)
+    } else {
+      ids.delete(repository.id)
+    }
+
+    setNumberArray(FavoriteRepositoriesKey, [...ids])
+    this.favoriteRepositoryIds = ids
+    this.emitUpdate()
   }
 
   /** This shouldn't be called directly. See `Dispatcher`. */
@@ -8510,6 +8534,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
         this._removeCloningRepository(repository)
       } else {
         await this.repositoriesStore.removeRepository(repository)
+        this._setRepositoryFavorite(repository, false)
       }
     } catch (err) {
       this.emitError(err)

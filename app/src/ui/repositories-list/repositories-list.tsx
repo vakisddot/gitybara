@@ -34,6 +34,11 @@ interface IRepositoriesListProps {
   readonly selectedRepository: Repositoryish | null
   readonly repositories: ReadonlyArray<Repositoryish>
   readonly recentRepositories: ReadonlyArray<number>
+  readonly favoriteRepositoryIds: ReadonlySet<number>
+  readonly onSetRepositoryFavorite: (
+    repository: Repository,
+    favorite: boolean
+  ) => void
 
   /** A cache of the latest repository state values, keyed by the repository id */
   readonly localRepositoryStateLookup: ReadonlyMap<
@@ -118,20 +123,7 @@ export class RepositoriesList extends React.Component<
    * as the provided list of repositories is equal to the last
    * time the method was called (reference equality).
    */
-  private getRepositoryGroups = memoizeOne(
-    (
-      repositories: ReadonlyArray<Repositoryish> | null,
-      localRepositoryStateLookup: ReadonlyMap<number, ILocalRepositoryState>,
-      recentRepositories: ReadonlyArray<number>
-    ) =>
-      repositories === null
-        ? []
-        : groupRepositories(
-            repositories,
-            localRepositoryStateLookup,
-            recentRepositories
-          )
-  )
+  private getRepositoryGroups = memoizeOne(groupRepositories)
 
   /**
    * A memoized function for finding the selected list item based
@@ -159,6 +151,8 @@ export class RepositoriesList extends React.Component<
       <RepositoryListItem
         key={repository.id}
         repository={repository}
+        isFavorite={this.props.favoriteRepositoryIds.has(repository.id)}
+        onSetRepositoryFavorite={this.props.onSetRepositoryFavorite}
         needsDisambiguation={item.needsDisambiguation}
         matches={matches}
         aheadBehind={item.aheadBehind}
@@ -248,6 +242,8 @@ export class RepositoriesList extends React.Component<
       return 'Other'
     } else if (kind === 'dotcom') {
       return group.owner.login
+    } else if (kind === 'favorites') {
+      return 'Favorites'
     } else if (kind === 'recent') {
       return 'Recent'
     } else {
@@ -288,6 +284,8 @@ export class RepositoriesList extends React.Component<
     event.preventDefault()
 
     const items = generateRepositoryListContextMenu({
+      isFavorite: this.props.favoriteRepositoryIds.has(item.repository.id),
+      onSetRepositoryFavorite: this.props.onSetRepositoryFavorite,
       onRemoveRepository: this.props.onRemoveRepository,
       onShowRepository: this.props.onShowRepository,
       onOpenInShell: this.props.onOpenInShell,
@@ -325,7 +323,8 @@ export class RepositoriesList extends React.Component<
     const groups = this.getRepositoryGroups(
       this.props.repositories,
       this.props.localRepositoryStateLookup,
-      this.props.recentRepositories
+      this.props.recentRepositories,
+      this.props.favoriteRepositoryIds
     )
 
     // So there's two types of selection at play here. There's the repository

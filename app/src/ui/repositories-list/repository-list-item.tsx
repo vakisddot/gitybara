@@ -15,6 +15,11 @@ import { TooltippedContent } from '../lib/tooltipped-content'
 
 interface IRepositoryListItemProps {
   readonly repository: Repositoryish
+  readonly isFavorite: boolean
+  readonly onSetRepositoryFavorite: (
+    repository: Repository,
+    favorite: boolean
+  ) => void
 
   /** Does the repository need to be disambiguated in the list? */
   readonly needsDisambiguation: boolean
@@ -36,8 +41,24 @@ export class RepositoryListItem extends React.Component<
 > {
   private readonly listItemRef = createObservableRef<HTMLDivElement>()
 
+  private onFavoriteMouseDown = (
+    event: React.MouseEvent<HTMLButtonElement>
+  ) => {
+    // Keep focus in the filter and avoid selecting the row.
+    event.preventDefault()
+    event.stopPropagation()
+  }
+
+  private onFavoriteClick = (event: React.MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation()
+    const { repository, isFavorite, onSetRepositoryFavorite } = this.props
+    if (repository instanceof Repository) {
+      onSetRepositoryFavorite(repository, !isFavorite)
+    }
+  }
+
   public render() {
-    const repository = this.props.repository
+    const { repository, isFavorite } = this.props
     const gitHubRepo =
       repository instanceof Repository ? repository.gitHubRepository : null
     const hasChanges = this.props.changedFilesCount > 0
@@ -81,6 +102,26 @@ export class RepositoryListItem extends React.Component<
             aheadBehind: this.props.aheadBehind,
             hasChanges: hasChanges,
           })}
+
+        {repository instanceof Repository && (
+          <TooltippedContent
+            tooltip={isFavorite ? 'Remove from Favorites' : 'Add to Favorites'}
+          >
+            <button
+              type="button"
+              className="repository-favorite"
+              aria-label={`Favorite ${alias ?? repository.name}`}
+              aria-pressed={isFavorite}
+              tabIndex={-1}
+              onMouseDown={this.onFavoriteMouseDown}
+              onClick={this.onFavoriteClick}
+            >
+              <Octicon
+                symbol={isFavorite ? octicons.starFill : octicons.star}
+              />
+            </button>
+          </TooltippedContent>
+        )}
       </div>
     )
   }
@@ -109,6 +150,7 @@ export class RepositoryListItem extends React.Component<
     ) {
       return (
         nextProps.repository.id !== this.props.repository.id ||
+        nextProps.isFavorite !== this.props.isFavorite ||
         nextProps.matches !== this.props.matches
       )
     } else {

@@ -108,6 +108,9 @@ export interface IAppState {
    */
   readonly recentRepositories: ReadonlyArray<number>
 
+  /** Local repository IDs shown in the Favorites group. */
+  readonly favoriteRepositoryIds: ReadonlySet<number>
+
   /**
    * A cache of the latest repository state values, keyed by the repository id
    */

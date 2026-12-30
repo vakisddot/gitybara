@@ -871,6 +871,11 @@ export class Dispatcher {
     })
   }
 
+  /** Adds or removes a local repository from Favorites. */
+  public setRepositoryFavorite(repository: Repository, favorite: boolean) {
+    this.appStore._setRepositoryFavorite(repository, favorite)
+  }
+
   /** Changes the repository alias to a new name. */
   public changeRepositoryAlias(
     repository: Repository,

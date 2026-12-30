@@ -30,6 +30,7 @@ keeps the familiar tools for commits, branches, and pull requests.
 | **Code editing**     | Edit and save text files inside the app. Hide blocks of code to focus on what you need. |
 | **Full-file review** | See changes in the whole file. Show the old lines and jump between changes.             |
 | **Text search**      | Find text in the open file and move between matches.                                    |
+| **Favorites**        | Star a repo in the picker to keep it at the top. Stars stay local to Gitybara.          |
 | **Clearer previews** | Preview SVG images and browse changed files in a folder tree, including in History.     |
 | **Catppuccin Mocha** | Choose a dark theme with soft colors in the appearance settings.                        |
 | **Claude reviews**   | Comment on lines of a diff and send the comments to the Claude Code chat that made it.  |

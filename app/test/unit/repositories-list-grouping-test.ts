@@ -29,7 +29,7 @@ describe('repository list grouping', () => {
   const cache = new Map<number, ILocalRepositoryState>()
 
   it('groups repositories by owners/Enterprise/Other', () => {
-    const grouped = groupRepositories(repositories, cache, [])
+    const grouped = groupRepositories(repositories, cache, [], new Set())
     assert.equal(grouped.length, 3)
 
     assert.equal(grouped[0].identifier.kind, 'dotcom')
@@ -52,6 +52,62 @@ describe('repository list grouping', () => {
     assert.equal(item.repository.path, 'repo1')
   })
 
+  it('shows favorites once above Recent, sorted by display name', () => {
+    const repos = [
+      ...repositories,
+      new Repository('z', 4, null, false, 'Alpha'),
+      ...[5, 6, 7, 8].map(id => new Repository(`repo${id}`, id, null, false)),
+    ]
+    const grouped = groupRepositories(repos, cache, [2, 1], new Set([2, 4]))
+
+    assert.deepStrictEqual(
+      grouped.map(group => [
+        group.identifier.kind,
+        group.items.map(item => item.repository.id),
+      ]),
+      [
+        ['favorites', [4, 2]],
+        ['recent', [1]],
+        ['enterprise', [3]],
+        ['other', [1, 5, 6, 7, 8]],
+      ]
+    )
+  })
+
+  it('distinguishes favorites from different owners even in a small list', () => {
+    const repos = ['first', 'second'].map(
+      (owner, id) =>
+        new Repository(
+          owner,
+          id,
+          gitHubRepoFixture({ owner, name: 'repo' }),
+          false
+        )
+    )
+    const grouped = groupRepositories(repos, cache, [], new Set([0, 1]))
+
+    assert.equal(grouped.length, 1)
+    assert.equal(grouped[0].identifier.kind, 'favorites')
+    assert.equal(grouped[0].items.length, 2)
+    assert.ok(grouped[0].items.every(item => item.needsDisambiguation))
+  })
+
+  it('ignores stale favorites and temporary IDs of in-progress clones', () => {
+    const clone = new CloningRepository(
+      'repo',
+      'https://github.com/me/repo.git'
+    )
+    const grouped = groupRepositories(
+      [clone],
+      cache,
+      [],
+      new Set([42, clone.id])
+    )
+
+    assert.equal(grouped.length, 1)
+    assert.equal(grouped[0].identifier.kind, 'other')
+  })
+
   it('sorts repositories alphabetically within each group', () => {
     const repoA = new Repository('a', 1, null, false)
     const repoB = new Repository(
@@ -72,7 +128,8 @@ describe('repository list grouping', () => {
     const grouped = groupRepositories(
       [repoC, repoB, repoZ, repoD, repoA],
       cache,
-      []
+      [],
+      new Set()
     )
     assert.equal(grouped.length, 2)
 
@@ -127,7 +184,12 @@ describe('repository list grouping', () => {
       false
     )
 
-    const grouped = groupRepositories([repoA, repoB, repoC, repoD], cache, [])
+    const grouped = groupRepositories(
+      [repoA, repoB, repoC, repoD],
+      cache,
+      [],
+      new Set()
+    )
     assert.equal(grouped.length, 3)
 
     assert.equal(grouped[0].identifier.kind, 'dotcom')

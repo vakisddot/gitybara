@@ -10,6 +10,8 @@ import {
 
 interface IRepositoryListItemContextMenuConfig {
   repository: Repositoryish
+  isFavorite: boolean
+  onSetRepositoryFavorite: (repository: Repository, favorite: boolean) => void
   shellLabel: string | undefined
   externalEditorLabel: string | undefined
   askForConfirmationOnRemoveRepository: boolean
@@ -39,7 +41,7 @@ export const generateRepositoryListContextMenu = (
     : DefaultShellLabel
 
   const items: ReadonlyArray<IMenuItem> = [
-    ...buildAliasMenuItems(config),
+    ...buildFavoriteAndAliasMenuItems(config),
     ...buildWorktreeMenuItems(config),
     {
       label: __DARWIN__ ? 'Copy Repo Name' : 'Copy repo name',
@@ -80,7 +82,7 @@ export const generateRepositoryListContextMenu = (
   return items
 }
 
-const buildAliasMenuItems = (
+const buildFavoriteAndAliasMenuItems = (
   config: IRepositoryListItemContextMenuConfig
 ): ReadonlyArray<IMenuItem> => {
   const { repository } = config
@@ -91,6 +93,11 @@ const buildAliasMenuItems = (
 
   const verb = repository.alias == null ? 'Create' : 'Change'
   const items: Array<IMenuItem> = [
+    {
+      label: config.isFavorite ? 'Remove from Favorites' : 'Add to Favorites',
+      action: () =>
+        config.onSetRepositoryFavorite(repository, !config.isFavorite),
+    },
     {
       label: __DARWIN__ ? `${verb} Alias` : `${verb} alias`,
       action: () => config.onChangeRepositoryAlias(repository),
