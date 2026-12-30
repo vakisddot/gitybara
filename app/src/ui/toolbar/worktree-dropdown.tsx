@@ -8,6 +8,7 @@ import { FoldoutType, IConstrainedValue } from '../../lib/app-state'
 import { WorktreeEntry } from '../../models/worktree'
 import { WorktreeList } from '../worktrees/worktree-list'
 import { showContextualMenu, IMenuItem } from '../../lib/menu-item'
+import { shell } from '../../lib/app-shell'
 import { generateWorktreeContextMenuItems } from '../worktrees/worktree-list-item-context-menu'
 import { PopupType } from '../../models/popup'
 import { Resizable } from '../resizable'
@@ -61,11 +62,17 @@ export class WorktreeDropdown extends React.Component<
       path: worktree.path,
       isMainWorktree: worktree.type === 'main',
       isLocked: worktree.isLocked,
+      isMissing: worktree.isPrunable,
+      onShowWorktree: this.onShowWorktree,
       onRenameWorktree: this.onRenameWorktree,
       onRemoveWorktree: this.onRemoveWorktree,
     })
 
     showContextualMenu(items)
+  }
+
+  private onShowWorktree = (path: string) => {
+    shell.showFolderContents(path)
   }
 
   private onRenameWorktree = (path: string) => {
@@ -104,6 +111,8 @@ export class WorktreeDropdown extends React.Component<
       path: currentWorktree.path,
       isMainWorktree: isMain,
       isLocked: currentWorktree.isLocked,
+      isMissing: currentWorktree.isPrunable,
+      onShowWorktree: this.onShowWorktree,
       onRemoveWorktree: isMain ? undefined : this.onRemoveWorktree,
     })
 
