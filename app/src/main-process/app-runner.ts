@@ -1,7 +1,17 @@
 import { ChildProcess, execFile, spawn } from 'child_process'
 import { WebContents } from 'electron'
+import { exec } from 'dugite'
 import { readFile } from 'fs/promises'
 import * as Path from 'path'
+import {
+  readRunProfileSource,
+  saveImportedRunProfile,
+} from '../lib/script-run-profiles'
+import {
+  readDotNetLaunchImport,
+  saveDotNetLaunchImport,
+  validateDotNetLaunch,
+} from '../lib/dotnet-launch-profiles'
 import {
   IAppRunnerStatus,
   IRunProfile,
@@ -9,7 +19,7 @@ import {
   getWindowsStartCommand,
   idleStatus,
   parseRunConfig,
-  programExists,
+  findWindowsProgram,
   resolveProgram,
   resolveWorkingDirectory,
   runConfigPath,
@@ -19,6 +29,39 @@ import * as ipcMain from './ipc-main'
 import { send } from './ipc-webcontents'
 
 const buildTimeoutMs = 10 * 60 * 1000
+
+/** Read HEAD in the main process, without the renderer's auth trampoline. */
+async function readRunBranch(repositoryPath: string): Promise<string | null> {
+  // The renderer sets this for itself in ui/index.tsx. The main bundle also
+  // lives beside git/, so dugite's node_modules-relative default won't work.
+  const options = {
+    env: {
+      LOCAL_GIT_DIRECTORY: Path.resolve(__dirname, 'git'),
+      GIT_EXEC_PATH: '',
+    },
+  }
+  try {
+    const branch = await exec(
+      ['symbolic-ref', '--quiet', 'HEAD'],
+      repositoryPath,
+      options
+    )
+    if (branch.exitCode === 0) {
+      return branch.stdout.trim().replace(/^refs\/heads\//, '') || null
+    }
+    if (branch.exitCode !== 1) {
+      return null
+    }
+    const head = await exec(
+      ['rev-parse', '--short=7', 'HEAD'],
+      repositoryPath,
+      options
+    )
+    return head.exitCode === 0 ? `Detached HEAD (${head.stdout.trim()})` : null
+  } catch {
+    return null
+  }
+}
 
 /** What is running for one repository. */
 interface IRun {
@@ -141,16 +184,24 @@ export function installAppRunnerHandlers() {
   const launch = async (
     repositoryPath: string,
     run: IRun,
-    profile: IRunProfile
+    profile: IRunProfile,
+    branch: string | null
   ) => {
+    const workingDirectory = resolveWorkingDirectory(repositoryPath, profile)
+    await validateDotNetLaunch(workingDirectory, profile.run)
+    if (run.isStopping) {
+      finish(repositoryPath, run, profile, null)
+      return
+    }
     if (profile.build) {
       setStatus(repositoryPath, run, {
         phase: 'building',
         profile: profile.name,
+        branch,
         error: null,
       })
-
       const failure = await runToCompletion(run, profile.build, repositoryPath)
+      run.child = null
       if (run.isStopping || failure !== null) {
         if (!run.isStopping) {
           log.warn(`[AppRunner] ${profile.name}: build failed\n${failure}`)
@@ -158,11 +209,24 @@ export function installAppRunnerHandlers() {
         finish(repositoryPath, run, profile, `Build failed.\n${failure ?? ''}`)
         return
       }
+      // The build may have changed the launch settings.
+      await validateDotNetLaunch(workingDirectory, profile.run)
     }
 
     const [program, ...args] = profile.run
-    const programPath = resolveProgram(repositoryPath, program)
-    const workingDirectory = resolveWorkingDirectory(repositoryPath, profile)
+    const resolvedProgram = resolveProgram(repositoryPath, program)
+    const programPath = __WIN32__
+      ? await findWindowsProgram(resolvedProgram)
+      : resolvedProgram
+    if (programPath === null) {
+      finish(
+        repositoryPath,
+        run,
+        profile,
+        `Could not run ${program}: it was not found.`
+      )
+      return
+    }
 
     // On Windows `start` gives a console program a console of its own, so its
     // logs can be seen. The process followed is cmd, which waits for the app,
@@ -175,18 +239,13 @@ export function installAppRunnerHandlers() {
         repositoryPath,
         run,
         profile,
-        'The run command can not have double quotes in it.'
+        'The run command contains unsupported Windows command characters.'
       )
       return
     }
 
-    if (__WIN32__ && !(await programExists(programPath))) {
-      finish(
-        repositoryPath,
-        run,
-        profile,
-        `Could not run ${program}: it was not found.`
-      )
+    if (run.isStopping) {
+      finish(repositoryPath, run, profile, null)
       return
     }
 
@@ -212,6 +271,7 @@ export function installAppRunnerHandlers() {
       setStatus(repositoryPath, run, {
         phase: 'running',
         profile: profile.name,
+        branch,
         error: null,
       })
     })
@@ -229,7 +289,14 @@ export function installAppRunnerHandlers() {
       log.info(
         `[AppRunner] ${profile.name} exited with code ${code} (signal ${signal})`
       )
-      finish(repositoryPath, run, profile, null)
+      finish(
+        repositoryPath,
+        run,
+        profile,
+        code !== null && code !== 0
+          ? `${profile.name} exited with code ${code}.`
+          : null
+      )
     })
   }
 
@@ -243,6 +310,37 @@ export function installAppRunnerHandlers() {
     requireAbsolute(repositoryPath)
     return readRunConfig(repositoryPath)
   })
+
+  ipcMain.handle('app-runner-read-source', (_, repositoryPath, path, kind) => {
+    requireAbsolute(repositoryPath)
+    return readRunProfileSource(repositoryPath, path, kind)
+  })
+
+  ipcMain.handle('app-runner-add-profile', (_, repositoryPath, draft) => {
+    requireAbsolute(repositoryPath)
+    return saveImportedRunProfile(repositoryPath, draft)
+  })
+
+  ipcMain.handle(
+    'app-runner-preview-import',
+    (_, repositoryPath, settingsPath) => {
+      requireAbsolute(repositoryPath)
+      return readDotNetLaunchImport(repositoryPath, settingsPath)
+    }
+  )
+
+  ipcMain.handle(
+    'app-runner-save-import',
+    (_, repositoryPath, settingsPath, project, profiles) => {
+      requireAbsolute(repositoryPath)
+      return saveDotNetLaunchImport(
+        repositoryPath,
+        settingsPath,
+        project,
+        profiles
+      )
+    }
+  )
 
   ipcMain.handle('app-runner-get-status', async (_, repositoryPath) => {
     requireAbsolute(repositoryPath)
@@ -281,18 +379,27 @@ export function installAppRunnerHandlers() {
         return
       }
 
+      const branch = await readRunBranch(repositoryPath)
+      if (run.isStopping) {
+        finish(repositoryPath, run, profile, null)
+        return
+      }
       // Not awaited: the call returns once it has begun, and the status events
       // carry the rest.
-      void launch(repositoryPath, run, profile)
+      void launch(repositoryPath, run, profile, branch).catch(error => {
+        finish(repositoryPath, run, profile, error.message)
+      })
     }
   )
 
   ipcMain.handle('app-runner-stop', async (_, repositoryPath) => {
     requireAbsolute(repositoryPath)
     const run = runs.get(repositoryPath)
-    if (run?.child) {
+    if (run) {
       run.isStopping = true
-      killTree(run.child)
+      if (run.child) {
+        killTree(run.child)
+      }
     }
   })
 }

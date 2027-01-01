@@ -20,6 +20,16 @@ import { CLIAction } from './cli-action'
 import { IGitHubDesktopRepository } from './github-desktop-import'
 import { IAppRunnerStatus, RunConfigResult } from './app-runner'
 import {
+  IRunProfileDraft,
+  RunProfileSourceKind,
+  RunProfileSourceResult,
+} from './script-run-profiles'
+import { RunProfileImportResult } from './run-profile-import'
+import {
+  DotNetLaunchImportResult,
+  DotNetLaunchSaveResult,
+} from './dotnet-launch-profiles'
+import {
   ICSharpDocument,
   ICSharpHighlightResult,
   ICSharpNavigationResult,
@@ -121,6 +131,25 @@ export type RequestChannels = {
  * Return signatures must be promises
  */
 export type RequestResponseChannels = {
+  'app-runner-read-source': (
+    repositoryPath: string,
+    path: string,
+    kind: RunProfileSourceKind
+  ) => Promise<RunProfileSourceResult>
+  'app-runner-add-profile': (
+    repositoryPath: string,
+    draft: IRunProfileDraft
+  ) => Promise<RunProfileImportResult>
+  'app-runner-preview-import': (
+    repositoryPath: string,
+    settingsPath: string
+  ) => Promise<DotNetLaunchImportResult>
+  'app-runner-save-import': (
+    repositoryPath: string,
+    settingsPath: string,
+    project: string,
+    profiles: ReadonlyArray<string>
+  ) => Promise<DotNetLaunchSaveResult>
   'app-runner-get-config': (repositoryPath: string) => Promise<RunConfigResult>
   'app-runner-get-status': (repositoryPath: string) => Promise<IAppRunnerStatus>
   'app-runner-start': (

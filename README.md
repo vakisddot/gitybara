@@ -94,6 +94,50 @@ it. On Windows x64, the build is in `dist/Gitybara-dev-win32-x64`.
 > **Build notes:** `build:dev` clears the `dist` folder before building. The dev
 > server uses port 3000 by default. Stop it before starting another copy.
 
+## Run repository apps
+
+The toolbar Run controls use profiles from `.gitybara/run.json`. The selected
+profile and current branch appear beside **Run**. While building or running,
+the controls show the profile and branch you started from, even if you
+switch branches. Hover for the full names. Switching repositories shows that
+repository's run. A detached HEAD shows the short commit ID.
+
+With no configuration, **Run** opens a menu with setup options. Choose **Add run
+profile…** to select either a script file (`.ps1`, `.cmd`, `.bat`, or `.sh`) or an
+npm script from a `package.json` file. Review the command, name the profile, and
+optionally add arguments. Script files use a working directory relative to the
+repository. npm commands run from the selected package's directory. The required
+interpreter or npm must be installed on PATH. PowerShell scripts follow the
+machine's execution policy. Adding a profile does not run it.
+
+Profiles reference the original script file or npm task, so changes to their
+contents apply on the next run. Imports preserve existing profiles and other
+configuration fields. Gitybara skips a command already in the same working
+directory and numbers new profiles when their names are taken.
+
+For .NET, choose the separate **Import .NET launch profiles…** menu item. Select
+`Properties/launchSettings.json` for C# or F#, or `My Project/launchSettings.json`
+for Visual Basic. Choose the project if more than one is listed, then select
+the profiles to import.
+
+Imported `Project` profiles invoke
+`dotnet run --project <project> --launch-profile <profile>`. Install the .NET SDK
+on your PATH. Gitybara starts `dotnet run` in the repository directory. The SDK
+builds the project and reads the original profile's arguments, environment
+variables and application URLs on each run.
+
+Before launching a command in this exact format, Gitybara checks that the
+project and its named profile still exist in the current checkout. If the
+profile is missing or unsupported, opening the Run menu shows why the run
+was blocked. Switch branches or update the reference to try again.
+
+This launches the application without attaching Visual Studio's debugger.
+Browser launching, `workingDirectory` overrides, and Visual Studio extension
+settings are not reproduced. Other providers, including IIS Express, Docker,
+and `Executable`, are shown as unsupported in the importer. See Microsoft's
+[dotnet run documentation](https://learn.microsoft.com/en-us/dotnet/core/tools/dotnet-run)
+for CLI launch-profile behavior.
+
 ## Work on Gitybara
 
 The app uses TypeScript, React, and Electron.

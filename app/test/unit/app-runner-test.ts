@@ -6,7 +6,7 @@ import * as Path from 'path'
 import {
   getWindowsStartCommand,
   parseRunConfig,
-  programExists,
+  findWindowsProgram,
   resolveProgram,
   resolveWorkingDirectory,
   summarizeBuildFailure,
@@ -180,29 +180,45 @@ describe('getWindowsStartCommand', () => {
   })
 })
 
-describe('programExists', () => {
+describe('findWindowsProgram', () => {
   const folder = mkdtempSync(Path.join(tmpdir(), 'app-runner-'))
   writeFileSync(Path.join(folder, 'tool.exe'), '')
+  writeFileSync(Path.join(folder, 'tool'), '')
   mkdirSync(Path.join(folder, 'dir.exe'))
-  const env = { PATH: folder, PATHEXT: '.COM;.EXE' }
+  const env = { PATH: folder, PATHEXT: '.COM;.exe' }
 
   it('finds a program with a path, with or without its extension', async () => {
-    assert.equal(await programExists(Path.join(folder, 'tool.exe'), env), true)
-    assert.equal(await programExists(Path.join(folder, 'tool'), env), true)
+    assert.equal(
+      await findWindowsProgram(Path.join(folder, 'tool.exe'), env),
+      Path.join(folder, 'tool.exe')
+    )
+    assert.equal(
+      await findWindowsProgram(Path.join(folder, 'tool'), env),
+      Path.join(folder, 'tool.exe')
+    )
   })
 
   it('finds a program by name in PATH', async () => {
-    assert.equal(await programExists('tool', env), true)
-    assert.equal(await programExists('tool.exe', env), true)
+    assert.equal(
+      await findWindowsProgram('tool', env),
+      Path.join(folder, 'tool.exe')
+    )
+    assert.equal(
+      await findWindowsProgram('tool.exe', env),
+      Path.join(folder, 'tool.exe')
+    )
   })
 
   it('does not find a missing program', async () => {
-    assert.equal(await programExists(Path.join(folder, 'nope.exe'), env), false)
-    assert.equal(await programExists('nope', env), false)
-    assert.equal(await programExists('tool', { PATH: '' }), false)
+    assert.equal(
+      await findWindowsProgram(Path.join(folder, 'nope.exe'), env),
+      null
+    )
+    assert.equal(await findWindowsProgram('nope', env), null)
+    assert.equal(await findWindowsProgram('tool', { PATH: '' }), null)
   })
 
   it('does not count a folder as a program', async () => {
-    assert.equal(await programExists('dir', env), false)
+    assert.equal(await findWindowsProgram('dir', env), null)
   })
 })

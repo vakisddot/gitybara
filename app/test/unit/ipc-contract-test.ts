@@ -79,6 +79,10 @@ describe('IPC channel contract', () => {
   ] as const
 
   const expectedResponseChannels = [
+    'app-runner-read-source',
+    'app-runner-add-profile',
+    'app-runner-preview-import',
+    'app-runner-save-import',
     'app-runner-get-config',
     'app-runner-get-status',
     'app-runner-start',

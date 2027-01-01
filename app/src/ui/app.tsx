@@ -187,6 +187,8 @@ import { ICustomIntegration } from '../lib/custom-integration'
 import { createCommitURL } from '../lib/commit-url'
 import { InstallingUpdate } from './installing-update/installing-update'
 import { DialogStackContext } from './dialog'
+import { ImportRunProfiles } from './toolbar/import-run-profiles'
+import { AddRunProfile } from './toolbar/add-run-profile'
 import { TestNotifications } from './test-notifications/test-notifications'
 import { NotificationsDebugStore } from '../lib/stores/notifications-debug-store'
 import { PullRequestComment } from './notifications/pull-request-comment'
@@ -1843,6 +1845,23 @@ export class App extends React.Component<IAppProps, IAppState> {
             onEditProvider={this.onEditCopilotBYOKProvider}
             onDeleteProvider={this.onDeleteCopilotBYOKProvider}
             onDismissed={onPopupDismissedFn}
+          />
+        )
+      case PopupType.ImportRunProfiles: {
+        return (
+          <ImportRunProfiles
+            repositoryPath={popup.repository.path}
+            onDismissed={onPopupDismissedFn}
+            onImported={popup.onImported}
+          />
+        )
+      }
+      case PopupType.AddRunProfile:
+        return (
+          <AddRunProfile
+            repositoryPath={popup.repository.path}
+            onDismissed={onPopupDismissedFn}
+            onImported={popup.onImported}
           />
         )
       case PopupType.RepositorySettings: {
@@ -3866,6 +3885,28 @@ export class App extends React.Component<IAppProps, IAppState> {
     )
   }
 
+  private onImportRunProfiles = (onImported: (message: string) => void) => {
+    const selection = this.state.selectedState
+    if (selection?.type === SelectionType.Repository) {
+      this.props.dispatcher.showPopup({
+        type: PopupType.ImportRunProfiles,
+        repository: selection.repository,
+        onImported,
+      })
+    }
+  }
+
+  private onAddRunProfile = (onImported: (message: string) => void) => {
+    const selection = this.state.selectedState
+    if (selection?.type === SelectionType.Repository) {
+      this.props.dispatcher.showPopup({
+        type: PopupType.AddRunProfile,
+        repository: selection.repository,
+        onImported,
+      })
+    }
+  }
+
   private renderRunToolbarButton(): JSX.Element | null {
     const selection = this.state.selectedState
 
@@ -3879,6 +3920,9 @@ export class App extends React.Component<IAppProps, IAppState> {
       <RunButton
         key={repository.hash}
         repositoryPath={repository.path}
+        currentTip={selection.state.branchesState.tip}
+        onImport={this.onImportRunProfiles}
+        onAddProfile={this.onAddRunProfile}
         enableFocusTrap={this.state.currentPopup === null}
       />
     )

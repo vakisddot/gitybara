@@ -1,5 +1,7 @@
 import { stat } from 'fs/promises'
 import * as Path from 'path'
+import { Tip, TipState } from '../models/tip'
+import { assertNever } from './fatal-error'
 
 /** Where a repository describes how to build and run itself. */
 export const runConfigPath = '.gitybara/run.json'
@@ -36,6 +38,9 @@ export interface IAppRunnerStatus {
   /** The profile being built or run, if any. */
   readonly profile: string | null
 
+  /** The branch captured before starting the build or app, if known. */
+  readonly branch: string | null
+
   /** Why the last start failed, if it did. Cleared by the next start. */
   readonly error: string | null
 }
@@ -43,7 +48,24 @@ export interface IAppRunnerStatus {
 export const idleStatus: IAppRunnerStatus = {
   phase: 'idle',
   profile: null,
+  branch: null,
   error: null,
+}
+
+/** The checked-out branch label shown before starting a run. */
+export function describeRunBranch(tip: Tip): string {
+  switch (tip.kind) {
+    case TipState.Valid:
+      return tip.branch.name
+    case TipState.Unborn:
+      return tip.ref
+    case TipState.Detached:
+      return `Detached HEAD (${tip.currentSha.substring(0, 7)})`
+    case TipState.Unknown:
+      return 'Branch unavailable'
+    default:
+      return assertNever(tip, 'Unknown repository tip state')
+  }
 }
 
 function isCommand(value: unknown): value is ReadonlyArray<string> {
@@ -145,26 +167,42 @@ export function resolveWorkingDirectory(
  * be seen, as when it is started from an IDE. Starting it directly would give
  * it no console, or one with nothing in it.
  *
- * Returns null if a value has a double quote, which can't be passed safely.
+ * Reject embedded quotes, line breaks and environment expansion by cmd.exe.
  */
 export function getWindowsStartCommand(
   program: string,
   args: ReadonlyArray<string>,
   workingDirectory: string
 ) {
-  if ([program, workingDirectory, ...args].some(value => value.includes('"'))) {
+  if (
+    [program, workingDirectory, ...args].some(value =>
+      /["\r\n]|%[^%]+%/.test(value)
+    )
+  ) {
     return null
   }
 
   const quote = (value: string) => `"${value}"`
+  // START otherwise runs batch files with cmd /k, leaving the run active after
+  // the script has finished. An explicit /c closes the console on completion.
+  const isBatch = /\.(cmd|bat)$/i.test(program)
   const parts = [
     'start',
     '""',
     '/wait',
     '/d',
     quote(workingDirectory),
-    quote(program),
-    ...args.map(quote),
+    ...(isBatch
+      ? [
+          quote(process.env.ComSpec ?? 'cmd.exe'),
+          '/d',
+          '/s',
+          '/c',
+          // Keep the outer cmd from treating the script's quoted arguments
+          // as unquoted text. The inner cmd receives the surrounding quotes.
+          `^"${[program, ...args].map(quote).join(' ')}^"`,
+        ]
+      : [quote(program), ...args.map(quote)]),
   ]
   return parts.join(' ')
 }
@@ -178,14 +216,14 @@ async function isFile(path: string) {
 }
 
 /**
- * Whether a program can be found, in the way Windows looks for one: as written
+ * Find a program the way Windows looks for one: as written
  * if it has a path, or in the folders of PATH, with or without an extension
  * like .exe.
  *
  * Starting one that doesn't exist with `start` shows an error dialog and waits
  * for it to be dismissed, so this is checked first.
  */
-export async function programExists(
+export async function findWindowsProgram(
   program: string,
   env: NodeJS.ProcessEnv = process.env
 ) {
@@ -198,13 +236,15 @@ export async function programExists(
 
   for (const folder of folders) {
     const base = Path.join(folder, program)
-    for (const extension of ['', ...extensions]) {
+    // Command-line packages can ship an extensionless Unix shell script next
+    // to the Windows .cmd shim. Prefer the actual Windows launcher.
+    for (const extension of Path.extname(program) ? [''] : extensions) {
       if (await isFile(base + extension)) {
-        return true
+        return Path.resolve(base + extension)
       }
     }
   }
-  return false
+  return null
 }
 
 /** The lines of build output worth showing when a build fails. */

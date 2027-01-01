@@ -3,9 +3,11 @@ import {
   IAppRunnerStatus,
   IRunProfile,
   RunConfigResult,
+  describeRunBranch,
   idleStatus,
   runConfigPath,
 } from '../../lib/app-runner'
+import { Tip } from '../../models/tip'
 import * as ipcRenderer from '../../lib/ipc-renderer'
 import { Button } from '../lib/button'
 import { Octicon } from '../octicons'
@@ -20,6 +22,9 @@ import {
 interface IRunButtonProps {
   /** The absolute path of the current repository. */
   readonly repositoryPath: string
+  readonly currentTip: Tip
+  readonly onImport: (onImported: (message: string) => void) => void
+  readonly onAddProfile: (onImported: (message: string) => void) => void
 
   /** Whether the profile dropdown traps focus. Off while a dialog is open. */
   readonly enableFocusTrap: boolean
@@ -32,17 +37,27 @@ interface IRunButtonState {
   /** The name of the profile the button starts. Defaults to the first one. */
   readonly selectedProfile: string | null
   readonly isDropdownOpen: boolean
+  readonly importMessage: string | null
 }
 
 /** Wider than the button, so that the commands in the list are readable. */
-const ProfileListStyle: React.CSSProperties = { width: 340 }
+const ProfileListStyle: React.CSSProperties = {
+  width: 340,
+  maxWidth: '100%',
+  marginLeft: 0,
+  right: 0,
+}
 
 /** What a profile will run, for people to check before they start it. */
 function describeCommands(profile: IRunProfile) {
   const commands = [profile.build, profile.run].filter(
     (command): command is ReadonlyArray<string> => command !== undefined
   )
-  return commands.map(command => command.join(' ')).join(' → ')
+  return commands
+    .map(command =>
+      command.map(arg => (/\s/.test(arg) ? JSON.stringify(arg) : arg)).join(' ')
+    )
+    .join(' → ')
 }
 
 interface IRunProfileItemProps {
@@ -74,13 +89,15 @@ class RunProfileItem extends React.Component<IRunProfileItemProps> {
  * A toolbar button that builds and runs the app in the current repository,
  * as described by the repository's run config.
  *
- * It renders nothing for a repository without a config.
+ * Offers configuration guidance and optional imports when there is no config.
  */
 export class RunButton extends React.Component<
   IRunButtonProps,
   IRunButtonState
 > {
   private isUnmounted = false
+  private hasReceivedStatus = false
+  private configRequest = 0
 
   public constructor(props: IRunButtonProps) {
     super(props)
@@ -89,6 +106,7 @@ export class RunButton extends React.Component<
       status: idleStatus,
       selectedProfile: null,
       isDropdownOpen: false,
+      importMessage: null,
     }
   }
 
@@ -100,13 +118,28 @@ export class RunButton extends React.Component<
     this.loadConfig()
     ipcRenderer
       .invoke('app-runner-get-status', this.props.repositoryPath)
-      .then(status => this.setStatus(status))
+      .then(status => {
+        // A status event can arrive while this initial request is in flight.
+        if (!this.hasReceivedStatus) {
+          this.setStatus(status)
+        }
+      })
   }
 
   public componentWillUnmount() {
     this.isUnmounted = true
     ipcRenderer.removeListener('app-runner-status', this.onStatusChanged)
     window.removeEventListener('focus', this.loadConfig)
+  }
+
+  public componentDidUpdate(prevProps: IRunButtonProps) {
+    // Checking out a branch in Gitybara doesn't cause a window focus event.
+    if (
+      describeRunBranch(prevProps.currentTip) !==
+      describeRunBranch(this.props.currentTip)
+    ) {
+      this.loadConfig()
+    }
   }
 
   private setStatus(status: IAppRunnerStatus) {
@@ -121,16 +154,18 @@ export class RunButton extends React.Component<
     status: IAppRunnerStatus
   ) => {
     if (repositoryPath === this.props.repositoryPath) {
+      this.hasReceivedStatus = true
       this.setStatus(status)
     }
   }
 
   private loadConfig = async () => {
+    const request = ++this.configRequest
     const config = await ipcRenderer.invoke(
       'app-runner-get-config',
       this.props.repositoryPath
     )
-    if (!this.isUnmounted) {
+    if (!this.isUnmounted && request === this.configRequest) {
       this.setState({ config })
     }
   }
@@ -144,6 +179,7 @@ export class RunButton extends React.Component<
   private onStartClick = () => {
     const { config } = this.state
     if (config.kind === 'ok') {
+      this.setState({ importMessage: null })
       ipcRenderer.invoke(
         'app-runner-start',
         this.props.repositoryPath,
@@ -161,21 +197,70 @@ export class RunButton extends React.Component<
   }
 
   private onProfileSelected = (profile: IRunProfile) => {
-    this.setState({ selectedProfile: profile.name, isDropdownOpen: false })
+    this.setState({
+      selectedProfile: profile.name,
+      isDropdownOpen: false,
+      status: idleStatus,
+      importMessage: null,
+    })
+  }
+
+  private onSetupClick = () => {
+    this.setState(state => ({ isDropdownOpen: !state.isDropdownOpen }))
+  }
+
+  private openImport = () => {
+    this.setState({
+      isDropdownOpen: false,
+      importMessage: null,
+    })
+    this.props.onImport(this.onImported)
+  }
+
+  private openAddProfile = () => {
+    this.setState({ isDropdownOpen: false, importMessage: null })
+    this.props.onAddProfile(this.onImported)
+  }
+
+  private onImported = (importMessage: string) => {
+    if (!this.isUnmounted) {
+      this.setState(state => ({
+        importMessage,
+        status: state.status.phase === 'idle' ? idleStatus : state.status,
+      }))
+      this.loadConfig()
+    }
+  }
+
+  private renderDescription(profile: string, branch: string) {
+    return (
+      <span className="run-description">
+        <span className="run-profile">{profile}</span>
+        <span aria-hidden={true}> · </span>
+        <span className="run-branch">{branch}</span>
+      </span>
+    )
   }
 
   private renderProfiles = () => {
     const { config } = this.state
-    if (config.kind !== 'ok') {
-      return null
-    }
-
-    const selected = this.getSelectedProfile(config.profiles)
+    const profiles = config.kind === 'ok' ? config.profiles : []
+    const selected =
+      profiles.length > 0 ? this.getSelectedProfile(profiles) : undefined
 
     // This borrows the push and pull dropdown's list of buttons.
     return (
       <div className="push-pull-dropdown run-dropdown">
-        {config.profiles.map(profile => (
+        {this.state.status.error && (
+          <p role="alert">{this.state.status.error}</p>
+        )}
+        {profiles.length === 0 && (
+          <p className="run-configuration-hint">
+            Add a profile from a script or package.json command, or configure
+            commands in <code>{runConfigPath}</code>.
+          </p>
+        )}
+        {profiles.map(profile => (
           <RunProfileItem
             key={profile.name}
             profile={profile}
@@ -183,12 +268,27 @@ export class RunButton extends React.Component<
             onSelected={this.onProfileSelected}
           />
         ))}
+        <Button
+          className="push-pull-dropdown-item"
+          onClick={this.openAddProfile}
+        >
+          Add run profile…
+        </Button>
+        <Button className="push-pull-dropdown-item" onClick={this.openImport}>
+          Import .NET launch profiles…
+        </Button>
+        {this.state.importMessage !== null && (
+          <p role="status">{this.state.importMessage}</p>
+        )}
       </div>
     )
   }
 
   private renderRunning(status: IAppRunnerStatus) {
     const isBuilding = status.phase === 'building'
+    const description = `${status.profile} · ${
+      status.branch ?? 'Branch unavailable'
+    }`
 
     return (
       <ToolbarButton
@@ -196,8 +296,11 @@ export class RunButton extends React.Component<
         style={ToolbarButtonStyle.Subtitle}
         icon={octicons.squareFill}
         title={isBuilding ? 'Building…' : 'Stop'}
-        description={status.profile ?? undefined}
-        tooltip={isBuilding ? 'Cancel the build' : `Stop ${status.profile}`}
+        description={this.renderDescription(
+          status.profile ?? 'Run',
+          status.branch ?? 'Branch unavailable'
+        )}
+        tooltip={`${isBuilding ? 'Cancel build' : 'Stop'}: ${description}`}
         onClick={this.stop}
       />
     )
@@ -206,19 +309,27 @@ export class RunButton extends React.Component<
   private renderStart(profiles: ReadonlyArray<IRunProfile>) {
     const { status, isDropdownOpen } = this.state
     const profile = this.getSelectedProfile(profiles)
+    const description = `${profile.name} · ${describeRunBranch(
+      this.props.currentTip
+    )}`
 
     return (
       <ToolbarDropdown
         buttonClassName="run-button"
         style={ToolbarButtonStyle.Subtitle}
         dropdownStyle={ToolbarDropdownStyle.MultiOption}
-        icon={octicons.play}
-        title="Run"
-        description={status.error ? 'Last run failed' : profile.name}
-        tooltip={status.error ?? describeCommands(profile)}
+        icon={status.error ? octicons.alert : octicons.play}
+        title={status.error ? 'Retry Run' : 'Run'}
+        description={this.renderDescription(
+          profile.name,
+          describeRunBranch(this.props.currentTip)
+        )}
+        tooltip={`${description}\n${
+          status.error ?? this.state.importMessage ?? describeCommands(profile)
+        }`}
         onClick={this.onStartClick}
         ariaLabel="Run profiles"
-        showDisclosureArrow={profiles.length > 1}
+        showDisclosureArrow={true}
         dropdownState={isDropdownOpen ? 'open' : 'closed'}
         onDropdownStateChanged={this.onDropdownStateChanged}
         dropdownContentRenderer={this.renderProfiles}
@@ -231,9 +342,30 @@ export class RunButton extends React.Component<
   private renderBody() {
     const { config, status } = this.state
 
+    if (status.phase !== 'idle') {
+      return this.renderRunning(status)
+    }
+
     switch (config.kind) {
       case 'missing':
-        return null
+        return (
+          <ToolbarDropdown
+            buttonClassName="run-button"
+            style={ToolbarButtonStyle.Subtitle}
+            dropdownStyle={ToolbarDropdownStyle.MultiOption}
+            icon={octicons.play}
+            title="Run"
+            description="No profiles configured"
+            tooltip="Configure run profiles for this repository"
+            ariaLabel="Run options"
+            onClick={this.onSetupClick}
+            dropdownState={this.state.isDropdownOpen ? 'open' : 'closed'}
+            onDropdownStateChanged={this.onDropdownStateChanged}
+            dropdownContentRenderer={this.renderProfiles}
+            foldoutStyleOverrides={ProfileListStyle}
+            enableFocusTrap={this.props.enableFocusTrap}
+          />
+        )
       case 'invalid':
         return (
           <ToolbarButton
@@ -246,16 +378,12 @@ export class RunButton extends React.Component<
           />
         )
       case 'ok':
-        return status.phase === 'idle'
-          ? this.renderStart(config.profiles)
-          : this.renderRunning(status)
+        return this.renderStart(config.profiles)
     }
   }
 
   public render() {
     const body = this.renderBody()
-    return body === null ? null : (
-      <div className="run-button-container">{body}</div>
-    )
+    return <div className="run-button-container">{body}</div>
   }
 }

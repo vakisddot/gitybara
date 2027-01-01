@@ -2,11 +2,91 @@
 .run-button-container {
   display: flex;
   flex: 0 0 auto;
-  width: 170px;
+  width: 220px;
 
   .title,
   .description {
     @include ellipsis;
+  }
+
+  .run-description {
+    display: flex;
+    gap: var(--spacing-half);
+  }
+
+  .run-profile,
+  .run-branch {
+    @include ellipsis;
+    min-width: 0;
+  }
+
+  .run-profile {
+    max-width: 50%;
+  }
+
+  .run-branch {
+    flex: 1;
+  }
+}
+
+#import-run-profiles,
+#add-run-profile {
+  width: 520px;
+  max-height: calc(100vh - var(--spacing-double));
+
+  .dialog-content {
+    overflow-y: auto;
+  }
+
+  .select-component,
+  .text-box-component,
+  .dialog-content > .button-component {
+    margin-bottom: var(--spacing);
+  }
+}
+
+#import-run-profiles {
+  .launch-settings-path,
+  .launch-profile-choice {
+    overflow-wrap: anywhere;
+  }
+
+  .launch-profile-list {
+    max-height: 240px;
+    overflow-y: auto;
+    margin-top: var(--spacing);
+  }
+
+  .launch-profile-choice {
+    margin-bottom: var(--spacing);
+
+    p {
+      margin: var(--spacing-half) 0 0;
+      color: var(--text-secondary-color);
+    }
+  }
+}
+
+#add-run-profile {
+  .run-source-path,
+  .run-command-preview {
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+
+  .run-command-preview {
+    max-height: 120px;
+    overflow-y: auto;
+  }
+}
+
+.run-dropdown p {
+  margin: var(--spacing);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+
+  &[role='alert'] {
+    color: var(--form-error-text-color);
   }
 }
 

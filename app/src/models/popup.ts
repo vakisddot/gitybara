@@ -58,6 +58,8 @@ export enum PopupType {
   InitializeLFS = 'InitializeLFS',
   ImportFromGitHubDesktop = 'ImportFromGitHubDesktop',
   SendReview = 'SendReview',
+  ImportRunProfiles = 'ImportRunProfiles',
+  AddRunProfile = 'AddRunProfile',
   LFSAttributeMismatch = 'LFSAttributeMismatch',
   UpstreamAlreadyExists = 'UpstreamAlreadyExists',
   ReleaseNotes = 'ReleaseNotes',
@@ -241,6 +243,16 @@ export type PopupDetail =
   | { type: PopupType.InitializeLFS; repositories: ReadonlyArray<Repository> }
   | { type: PopupType.ImportFromGitHubDesktop }
   | { type: PopupType.SendReview; repository: Repository }
+  | {
+      type: PopupType.ImportRunProfiles
+      repository: Repository
+      onImported: (message: string) => void
+    }
+  | {
+      type: PopupType.AddRunProfile
+      repository: Repository
+      onImported: (message: string) => void
+    }
   | { type: PopupType.LFSAttributeMismatch }
   | {
       type: PopupType.UpstreamAlreadyExists
