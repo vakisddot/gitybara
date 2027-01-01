@@ -171,14 +171,15 @@ export function renderBanner(
       )
     case BannerType.OSVersionNoLongerSupported:
       return <OSVersionNoLongerSupportedBanner onDismissed={onDismissed} />
-    case BannerType.ReviewSentToClaude:
+    case BannerType.ReviewSent:
       return (
         <SuccessBanner
-          key="review-sent-to-claude"
+          key="review-sent"
           timeout={5000}
           onDismissed={onDismissed}
         >
-          Review sent to <strong>{banner.chatName}</strong>.
+          {banner.queued ? 'Review queued for' : 'Review sent to'}{' '}
+          <strong>{banner.chatName}</strong>.
         </SuccessBanner>
       )
     default:

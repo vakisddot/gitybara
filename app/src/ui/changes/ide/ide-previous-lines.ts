@@ -460,7 +460,7 @@ export class IdePreviousLines {
     button.type = 'button'
     button.className = 'ide-previous-line-comment'
     button.textContent = '+'
-    button.title = `Comment on old line ${line} for Claude`
+    button.title = `Comment on old line ${line}`
     button.setAttribute('aria-label', button.title)
     // Not the start of a selection of the lines
     button.addEventListener('mousedown', event => event.stopPropagation())

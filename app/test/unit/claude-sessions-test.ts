@@ -11,8 +11,8 @@ import {
   IClaudeSession,
   isInFolder,
   parseSessionFile,
-  pickDefaultSession,
 } from '../../src/lib/claude-code/sessions'
+import { pickDefaultSession } from '../../src/lib/review-sessions'
 
 const sessionJson = (fields: Record<string, unknown>) =>
   JSON.stringify({

@@ -171,7 +171,7 @@ describe('Review comments in the IDE view', () => {
     )
     assert.ok(box)
     assert.deepStrictEqual(widgetClassesAt(cm, 1), ['ide-review-widget'])
-    assert.equal(box.getAttribute('aria-label'), 'Comment on line 2 for Claude')
+    assert.equal(box.getAttribute('aria-label'), 'Comment on line 2')
 
     // Typing in it isn't taken as selecting the code
     const selectAll = new window.KeyboardEvent('keydown', {
@@ -258,10 +258,7 @@ describe('Review comments in the IDE view', () => {
       'ide-review-widget',
     ])
     const box = view.container.querySelector('.ide-review-widget textarea')
-    assert.equal(
-      box?.getAttribute('aria-label'),
-      'Comment on old line 3 for Claude'
-    )
+    assert.equal(box?.getAttribute('aria-label'), 'Comment on old line 3')
 
     fireEvent.change(box!, { target: { value: 'Keep this' } })
     fireEvent.click(
@@ -302,8 +299,7 @@ describe('Review comments in the IDE view', () => {
     assert.ok(
       menus[0].some(
         item =>
-          item.label !== undefined &&
-          /^Comment on line \d+ for Claude…$/.test(item.label)
+          item.label !== undefined && /^Comment on line \d+…$/.test(item.label)
       ),
       JSON.stringify(menus[0].map(item => item.label))
     )
@@ -326,7 +322,7 @@ describe('Review comments in the IDE view', () => {
         })
       )
     assert.ok(
-      !menus[0].some(item => item.label?.includes('for Claude') === true)
+      !menus[0].some(item => item.label?.startsWith('Comment on ') === true)
     )
   })
 })

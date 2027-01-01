@@ -33,21 +33,32 @@ keeps the familiar tools for commits, branches, and pull requests.
 | **Favorites**        | Star a repo in the picker to keep it at the top. Stars stay local to Gitybara.          |
 | **Clearer previews** | Preview SVG images and browse changed files in a folder tree, including in History.     |
 | **Catppuccin Mocha** | Choose a dark theme with soft colors in the appearance settings.                        |
-| **Claude reviews**   | Comment on lines of a diff and send the comments to the Claude Code chat that made it.  |
+| **Chat reviews**     | Comment on lines of a diff and send the review to a Codex or Claude Code chat.          |
 
-## Reviews for Claude Code
+## Reviews for Codex and Claude Code
 
-When a [Claude Code](https://code.claude.com) chat makes changes in a
-repository, you can review them in the Gitybara view, in Changes or History.
-Click the **+** next to a line, or right-click it, and write what Claude should
-change. Comments are kept until you send them, even when you close the app.
+In the Gitybara view in Changes or History, click the **+** next to a line
+or right-click it to leave a comment. Gitybara keeps your comments until you
+send or discard the review, even when you close the app.
 
-**Send to Claude…** lists the Claude Code chats running in the repository and
-picks the one last on the current branch. The chat gets the comments, with the
-file, line and code of each, as a message and starts working on them. You can
-also copy the review and paste it into any chat yourself.
+Open **Send review…** and choose a provider and a chat. Gitybara remembers
+your provider across repositories. It lists chats for the repository and its
+worktrees, suggesting the most recent one on the current branch. The review
+includes each comment's file, line and code, plus an optional note. **Copy as
+prompt** lets you paste it into any chat without clearing your comments.
 
-This uses Claude Code's
+### Codex
+
+Install the Codex CLI on your PATH and sign in. **Queue review** adds a
+follow-up to the selected chat. The list includes saved chats, so reopen
+the chat in Codex if it's closed. This requires a CLI version that supports
+the experimental `thread/queue/add` method in the
+[Codex app server](https://learn.chatgpt.com/docs/app-server).
+
+### Claude Code
+
+**Send** delivers the review to a running [Claude Code](https://code.claude.com)
+chat using
 [cross-session messaging](https://code.claude.com/docs/en/cross-session-messaging),
 so the chat needs Claude Code 2.1.234 or later on Windows (2.1.224 on macOS and
 Linux). The Claude app can't ask whether to accept a message, so add this to

@@ -1,4 +1,4 @@
-import type { IReviewComment } from '../../models/review-comment'
+import type { IReviewComment } from '../models/review-comment'
 
 /** Quoted lines longer than this are cut short. */
 const maxQuotedLineLength = 200
@@ -95,7 +95,7 @@ function formatGroup(group: ICommentGroup) {
 }
 
 /**
- * The text of a review for Claude Code: each comment with its file, line and
+ * The text of a review, with each comment's file, line and
  * the code it is about, grouped by commit, then the general note.
  */
 export function formatReviewPrompt(

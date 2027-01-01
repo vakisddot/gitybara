@@ -267,19 +267,6 @@ export async function findClaudeSessions(
   return sessions.sort((a, b) => b.updatedAt - a.updatedAt)
 }
 
-/**
- * The chat to suggest for a review: the newest one whose last message was on
- * the given branch, or else the newest one.
- */
-export function pickDefaultSession(
-  sessions: ReadonlyArray<IClaudeSession>,
-  branch: string | null
-): IClaudeSession | null {
-  const onBranch =
-    branch === null ? undefined : sessions.find(s => s.lastBranch === branch)
-  return onBranch ?? (sessions.length > 0 ? sessions[0] : null)
-}
-
 /** A short label for a chat, for lists. */
 export function describeSession(session: IClaudeSession) {
   const title = session.name ?? `Chat ${session.sessionId.slice(0, 8)}`

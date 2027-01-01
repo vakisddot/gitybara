@@ -204,7 +204,7 @@ export function createCommentButton(line: number): HTMLElement {
   const button = document.createElement('div')
   button.className = 'ide-comment-button'
   button.textContent = '+'
-  button.title = `Comment on line ${line} for Claude`
+  button.title = `Comment on line ${line}`
   button.setAttribute('aria-hidden', 'true')
   return button
 }

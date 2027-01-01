@@ -95,7 +95,7 @@ import {
 import { TipState, IValidBranch } from '../../models/tip'
 import { Banner, BannerType } from '../../models/banner'
 import { IReviewComment } from '../../models/review-comment'
-import { IClaudeSession } from '../../lib/claude-code/sessions'
+import { ReviewProvider, ReviewSession } from '../../lib/review-sessions'
 
 import { ApplicationTheme } from '../lib/application-theme'
 import { installCLI } from '../lib/install-cli'
@@ -4330,7 +4330,7 @@ export class Dispatcher {
     this.appStore._setIdeSelectedFilePath(repository, path)
   }
 
-  /** Add a comment to the review of the repository, for Claude Code. */
+  /** Add a comment to the review of the repository. */
   public addReviewComment(repository: Repository, comment: IReviewComment) {
     this.appStore._addReviewComment(repository, comment)
   }
@@ -4350,29 +4350,26 @@ export class Dispatcher {
     this.appStore._clearReviewComments(repository)
   }
 
-  /** The text of the review, as it is sent to Claude Code. */
+  /** The text of the review, as it is sent to the selected chat. */
   public getReviewPrompt(repository: Repository, note: string) {
     return this.appStore._getReviewPrompt(repository, note)
   }
 
-  /**
-   * The Claude Code chats running in the repository or its worktrees, and the
-   * one to suggest for its review.
-   */
-  public findClaudeSessions(repository: Repository) {
-    return this.appStore._findClaudeSessions(repository)
+  /** Find review destinations for this repository and its worktrees. */
+  public findReviewSessions(repository: Repository, provider: ReviewProvider) {
+    return this.appStore._findReviewSessions(repository, provider)
   }
 
   /**
-   * Send the review to a Claude Code chat, then clear it. Throws if the chat
+   * Send the review to the selected chat, then clear it. Throws if the chat
    * can't be reached, keeping the review.
    */
-  public sendReviewToClaude(
+  public sendReview(
     repository: Repository,
-    session: IClaudeSession,
+    session: ReviewSession,
     note: string
   ) {
-    return this.appStore._sendReviewToClaude(repository, session, note)
+    return this.appStore._sendReview(repository, session, note)
   }
 
   /** Switch to the Files tab with the given file selected. */

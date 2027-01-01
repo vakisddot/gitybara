@@ -4,7 +4,7 @@
  */
 export type ReviewCommentSide = 'new' | 'old'
 
-/** A comment on one line of a diff, kept until it is sent to Claude Code. */
+/** A comment on one line of a diff, kept until the review is sent or discarded. */
 export interface IReviewComment {
   readonly id: string
 

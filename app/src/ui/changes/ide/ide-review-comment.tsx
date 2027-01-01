@@ -28,7 +28,7 @@ interface IReviewCommentBoxState {
 }
 
 /**
- * A comment for Claude Code under a line of the IDE view, or the box to write
+ * A review comment under a line of the IDE view, or the box to write
  * one. Ctrl+Enter (Cmd+Enter on macOS) saves it and Escape stops editing.
  */
 export class ReviewCommentBox extends React.Component<
@@ -106,8 +106,8 @@ export class ReviewCommentBox extends React.Component<
           autoFocus={true}
           rows={3}
           value={text}
-          placeholder="What should Claude change here?"
-          aria-label={`Comment on ${getLineLabel(target)} for Claude`}
+          placeholder="What should change here?"
+          aria-label={`Comment on ${getLineLabel(target)}`}
           onChange={this.onTextChange}
           onKeyDown={this.onKeyDown}
         />
@@ -137,7 +137,7 @@ export class ReviewCommentBox extends React.Component<
         <div className="ide-review-comment-header">
           <Octicon symbol={octicons.comment} />
           <span className="ide-review-comment-title">
-            For Claude, on {getLineLabel(target)}
+            Comment on {getLineLabel(target)}
           </span>
           {!isEditing && comment !== null && (
             <>

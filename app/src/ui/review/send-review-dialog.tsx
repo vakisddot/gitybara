@@ -9,7 +9,13 @@ import {
 import { Dispatcher } from '../dispatcher'
 import { Repository } from '../../models/repository'
 import { IReviewComment } from '../../models/review-comment'
-import { describeSession, IClaudeSession } from '../../lib/claude-code/sessions'
+import {
+  describeReviewSession,
+  ReviewProvider,
+  reviewProviderNames,
+  ReviewSession,
+} from '../../lib/review-sessions'
+import { CodexReviewError } from '../../lib/codex/app-server'
 import {
   SendToClaudeError,
   SendToClaudeFailure,
@@ -20,8 +26,16 @@ import { Select } from '../lib/select'
 import { TextArea } from '../lib/text-area'
 import { writeClipboardText } from '../main-process-proxy'
 
+const reviewProviderKey = 'review-provider'
+
 interface ISendReviewDialogProps {
-  readonly dispatcher: Dispatcher
+  readonly dispatcher: Pick<
+    Dispatcher,
+    | 'findReviewSessions'
+    | 'sendReview'
+    | 'getReviewPrompt'
+    | 'clearReviewComments'
+  >
   readonly repository: Repository
 
   /** The comments of the review. */
@@ -30,8 +44,9 @@ interface ISendReviewDialogProps {
 }
 
 interface ISendReviewDialogState {
-  /** The chats that can take the review, null while they are looked for. */
-  readonly sessions: ReadonlyArray<IClaudeSession> | null
+  readonly provider: ReviewProvider
+  /** Null while looking up chats for the selected provider. */
+  readonly sessions: ReadonlyArray<ReviewSession> | null
   readonly selectedSessionId: string | null
   readonly note: string
   readonly isSending: boolean
@@ -60,19 +75,20 @@ function summarize(comments: ReadonlyArray<IReviewComment>) {
   } on ${files} ${files === 1 ? 'file' : 'files'}`
 }
 
-/**
- * Sends the review comments of a repository to a Claude Code chat that runs in
- * it, like the chat that made the changes, as a message it works on.
- */
+/** Send the repository's review to an existing chat or copy it as a prompt. */
 export class SendReviewDialog extends React.Component<
   ISendReviewDialogProps,
   ISendReviewDialogState
 > {
-  private unmounted = false
+  private lookupId = 0
 
   public constructor(props: ISendReviewDialogProps) {
     super(props)
     this.state = {
+      provider:
+        localStorage.getItem(reviewProviderKey) === 'claude'
+          ? 'claude'
+          : 'codex',
       sessions: null,
       selectedSessionId: null,
       note: '',
@@ -82,31 +98,63 @@ export class SendReviewDialog extends React.Component<
     }
   }
 
-  public async componentDidMount() {
+  public componentDidMount() {
+    this.loadSessions(this.state.provider)
+  }
+
+  public componentWillUnmount() {
+    this.lookupId++
+  }
+
+  private async loadSessions(provider: ReviewProvider) {
+    // A previous lookup can finish after a switch, even back to the same provider.
+    const lookupId = ++this.lookupId
+    this.setState({
+      provider,
+      sessions: null,
+      selectedSessionId: null,
+      error: null,
+    })
     try {
       const { sessions, suggested } =
-        await this.props.dispatcher.findClaudeSessions(this.props.repository)
-      if (!this.unmounted) {
+        await this.props.dispatcher.findReviewSessions(
+          this.props.repository,
+          provider
+        )
+      if (lookupId === this.lookupId) {
         this.setState({
           sessions,
           selectedSessionId: suggested?.sessionId ?? null,
         })
       }
     } catch (e) {
-      log.error('Could not look for Claude Code chats', e)
-      if (!this.unmounted) {
-        this.setState({ sessions: [] })
+      if (lookupId === this.lookupId) {
+        this.setState({
+          sessions: [],
+          error:
+            e instanceof CodexReviewError
+              ? e.message
+              : `Could not look up ${reviewProviderNames[provider]} chats.`,
+        })
       }
     }
   }
 
-  public componentWillUnmount() {
-    this.unmounted = true
+  private onProviderChanged = (event: React.FormEvent<HTMLSelectElement>) => {
+    const provider = event.currentTarget.value
+    if (provider === 'codex' || provider === 'claude') {
+      localStorage.setItem(reviewProviderKey, provider)
+      this.loadSessions(provider)
+    }
   }
 
   private getSelectedSession() {
-    const { sessions, selectedSessionId } = this.state
-    return sessions?.find(s => s.sessionId === selectedSessionId) ?? null
+    const { provider, sessions, selectedSessionId } = this.state
+    return (
+      sessions?.find(
+        s => s.provider === provider && s.sessionId === selectedSessionId
+      ) ?? null
+    )
   }
 
   private onSessionChanged = (event: React.FormEvent<HTMLSelectElement>) => {
@@ -119,25 +167,33 @@ export class SendReviewDialog extends React.Component<
 
   private onSend = async () => {
     const session = this.getSelectedSession()
-    if (session === null) {
+    if (
+      session === null ||
+      this.state.isSending ||
+      this.props.comments.length === 0
+    ) {
       return
     }
 
+    const lookupId = this.lookupId
     this.setState({ isSending: true, error: null })
     try {
-      await this.props.dispatcher.sendReviewToClaude(
+      await this.props.dispatcher.sendReview(
         this.props.repository,
         session,
         this.state.note
       )
-      this.props.onDismissed()
+      if (lookupId === this.lookupId) {
+        this.props.onDismissed()
+      }
     } catch (e) {
-      log.error('Could not send the review to Claude Code', e)
-      if (!this.unmounted) {
+      if (lookupId === this.lookupId) {
         this.setState({
           isSending: false,
           error:
-            e instanceof SendToClaudeError
+            e instanceof CodexReviewError
+              ? e.message
+              : e instanceof SendToClaudeError
               ? describeFailure(e.failure)
               : 'The review couldn’t be sent.',
         })
@@ -156,46 +212,45 @@ export class SendReviewDialog extends React.Component<
     this.props.onDismissed()
   }
 
-  private renderSessions() {
-    const { sessions, selectedSessionId } = this.state
-
-    if (sessions === null) {
-      return <p>Looking for Claude Code chats…</p>
+  private renderHint() {
+    const { provider, sessions, error } = this.state
+    if (sessions === null || error !== null) {
+      return null
     }
 
     if (sessions.length === 0) {
-      return (
-        <p>
-          No Claude Code chat is running in this repository. Start one here, or
-          copy the review and paste it into a chat.
-        </p>
-      )
+      return `Start a ${reviewProviderNames[provider]} chat in this repository, or copy the review and paste it into a chat.`
     }
-
+    if (provider === 'codex') {
+      return 'Codex queues the review as a follow-up. If the chat is closed, reopen it to start work.'
+    }
     return (
-      <Select
-        label="Claude Code chat"
-        value={selectedSessionId ?? undefined}
-        onChange={this.onSessionChanged}
-      >
-        {sessions.map(session => (
-          <option key={session.sessionId} value={session.sessionId}>
-            {describeSession(session)}
-          </option>
-        ))}
-      </Select>
+      <>
+        Claude Code takes messages from other apps without asking only when its
+        settings have <code>"crossSessionInbound": "accept"</code>.
+      </>
     )
   }
 
   public render() {
     const { comments } = this.props
-    const { isSending, isCopied, error, note } = this.state
+    const {
+      provider,
+      sessions,
+      selectedSessionId,
+      isSending,
+      isCopied,
+      error,
+      note,
+    } = this.state
     const session = this.getSelectedSession()
+    const hint = this.renderHint()
 
     return (
       <Dialog
-        id="send-review-to-claude"
-        title="Send review to Claude"
+        id="send-review"
+        title="Send review"
+        disabled={isSending}
         loading={isSending}
         dismissDisabled={isSending}
         onSubmit={this.onSend}
@@ -203,10 +258,7 @@ export class SendReviewDialog extends React.Component<
       >
         {error !== null && <DialogError>{error}</DialogError>}
         <DialogContent>
-          <p>
-            {summarize(comments)}. The chat gets them as a message and starts
-            working on them.
-          </p>
+          <p>{summarize(comments)}</p>
           <ul className="send-review-comments">
             {comments.map(comment => (
               <li key={comment.id}>
@@ -218,20 +270,48 @@ export class SendReviewDialog extends React.Component<
               </li>
             ))}
           </ul>
-          <Row>{this.renderSessions()}</Row>
+          <Row>
+            <Select
+              label="Provider"
+              className="send-review-provider"
+              value={provider}
+              onChange={this.onProviderChanged}
+            >
+              <option value="codex">Codex</option>
+              <option value="claude">Claude Code</option>
+            </Select>
+            <Select
+              label={`${reviewProviderNames[provider]} chat`}
+              className="send-review-chat"
+              disabled={!sessions?.length}
+              value={selectedSessionId ?? ''}
+              onChange={this.onSessionChanged}
+            >
+              {sessions === null ? (
+                <option value="">Looking for chats…</option>
+              ) : sessions.length === 0 ? (
+                <option value="">
+                  {error ? 'Chats unavailable' : 'No chats found'}
+                </option>
+              ) : (
+                sessions.map(chat => (
+                  <option key={chat.sessionId} value={chat.sessionId}>
+                    {describeReviewSession(chat)}
+                  </option>
+                ))
+              )}
+            </Select>
+          </Row>
           <Row>
             <TextArea
               label="Note (optional)"
-              placeholder="Anything else for Claude, for the whole review"
+              placeholder="Anything else for the whole review?"
               rows={2}
               value={note}
               onValueChanged={this.onNoteChanged}
             />
           </Row>
-          <p className="send-review-hint">
-            Claude Code takes messages from other apps without asking only when
-            its settings have <code>"crossSessionInbound": "accept"</code>.
-          </p>
+          {hint && <p className="send-review-hint">{hint}</p>}
         </DialogContent>
         <DialogFooter>
           <div className="send-review-secondary-buttons">
@@ -243,8 +323,10 @@ export class SendReviewDialog extends React.Component<
             </Button>
           </div>
           <OkCancelButtonGroup
-            okButtonText="Send"
-            okButtonDisabled={session === null || isSending}
+            okButtonText={provider === 'codex' ? 'Queue review' : 'Send'}
+            okButtonDisabled={
+              session === null || isSending || comments.length === 0
+            }
             onCancelButtonClick={this.props.onDismissed}
           />
         </DialogFooter>

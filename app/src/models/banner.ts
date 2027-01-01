@@ -17,7 +17,7 @@ export enum BannerType {
   SuccessfulReorder = 'SuccessfulReorder',
   ConflictsFound = 'ConflictsFound',
   OSVersionNoLongerSupported = 'OSVersionNoLongerSupported',
-  ReviewSentToClaude = 'ReviewSentToClaude',
+  ReviewSent = 'ReviewSent',
 }
 
 export type Banner =
@@ -124,7 +124,8 @@ export type Banner =
     }
   | { readonly type: BannerType.OSVersionNoLongerSupported }
   | {
-      readonly type: BannerType.ReviewSentToClaude
-      /** The title of the Claude Code chat the review was sent to. */
+      readonly type: BannerType.ReviewSent
+      readonly queued: boolean
+      /** The title of the chat the review was sent to. */
       readonly chatName: string
     }

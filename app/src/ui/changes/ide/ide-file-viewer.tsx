@@ -91,7 +91,7 @@ export interface IIdeFileViewerReview {
   readonly onUpdate: (id: string, body: string) => void
   readonly onRemove: (id: string) => void
 
-  /** Open the dialog that sends the review to Claude Code. */
+  /** Open the review dialog. */
   readonly onSend: () => void
 }
 
@@ -135,10 +135,7 @@ interface IIdeFileViewerProps {
   readonly commit?: IIdeFileViewerCommit
   readonly onSelectedPathChanged?: (path: string) => void
 
-  /**
-   * The review the lines can be commented on for, for Claude Code. Without
-   * it, they can't be.
-   */
+  /** Enables inline comments when the file is part of a review. */
   readonly review?: IIdeFileViewerReview
 }
 
@@ -1253,13 +1250,13 @@ export class IdeFileViewer extends React.Component<
       <div className="ide-file-viewer-banner ide-review-bar">
         <Octicon symbol={octicons.comment} />
         <span className="ide-file-viewer-banner-text">
-          {count} {count === 1 ? 'comment' : 'comments'} for Claude
+          {count} {count === 1 ? 'comment' : 'comments'} in review
         </span>
         <Button
           className="ide-file-viewer-banner-button"
           onClick={review.onSend}
         >
-          Send to Claude…
+          Send review…
         </Button>
       </div>
     )

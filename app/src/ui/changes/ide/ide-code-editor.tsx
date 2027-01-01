@@ -502,7 +502,7 @@ export class IdeCodeEditor extends React.Component<IIdeCodeEditorProps> {
     return [
       { type: 'separator' },
       {
-        label: `Comment on ${getLineLabel(target)} for Claude…`,
+        label: `Comment on ${getLineLabel(target)}…`,
         action: () => this.openReviewDraft(target),
       },
     ]

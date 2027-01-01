@@ -686,7 +686,7 @@ export interface IRepositoryState {
 
   /**
    * The comments written on lines of the Gitybara view, kept until they are
-   * sent to Claude Code or discarded.
+   * sent or discarded.
    */
   readonly reviewComments: ReadonlyArray<IReviewComment>
 }

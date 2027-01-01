@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert'
-import { formatReviewPrompt } from '../../src/lib/claude-code/review-prompt'
+import { formatReviewPrompt } from '../../src/lib/review-prompt'
 import type { IReviewComment } from '../../src/models/review-comment'
 
 const comment = (fields: Partial<IReviewComment>): IReviewComment => ({

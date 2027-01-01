@@ -321,13 +321,16 @@ import { isGHES } from '../endpoint-capabilities'
 import { Banner, BannerType } from '../../models/banner'
 import { IReviewComment } from '../../models/review-comment'
 import { storeReviewComments } from './helpers/review-comments-storage'
-import { formatReviewPrompt } from '../claude-code/review-prompt'
+import { formatReviewPrompt } from '../review-prompt'
 import { sendToClaudeSession } from '../claude-code/send-message'
+import { queueCodexReview } from '../codex/sessions'
 import {
-  findClaudeSessions,
-  IClaudeSession,
+  findReviewSessions,
   pickDefaultSession,
-} from '../claude-code/sessions'
+  ReviewProvider,
+  ReviewSession,
+  reviewProviderNames,
+} from '../review-sessions'
 import { ComputedAction } from '../../models/computed-action'
 import {
   createDesktopStashEntry,
@@ -11017,10 +11020,13 @@ export class AppStore extends TypedBaseStore<IAppState> {
   }
 
   /** This shouldn't be called directly. See `Dispatcher`. */
-  public async _findClaudeSessions(repository: Repository) {
+  public async _findReviewSessions(
+    repository: Repository,
+    provider: ReviewProvider
+  ) {
     const { worktrees } = this.repositoryStateCache.get(repository)
     const folders = [repository.path, ...worktrees.map(w => w.path)]
-    const sessions = await findClaudeSessions(folders)
+    const sessions = await findReviewSessions(provider, folders)
     return {
       sessions,
       suggested: pickDefaultSession(
@@ -11031,16 +11037,22 @@ export class AppStore extends TypedBaseStore<IAppState> {
   }
 
   /** This shouldn't be called directly. See `Dispatcher`. */
-  public async _sendReviewToClaude(
+  public async _sendReview(
     repository: Repository,
-    session: IClaudeSession,
+    session: ReviewSession,
     note: string
   ) {
-    await sendToClaudeSession(session, this._getReviewPrompt(repository, note))
+    const prompt = this._getReviewPrompt(repository, note)
+    if (session.provider === 'codex') {
+      await queueCodexReview(session.sessionId, prompt)
+    } else {
+      await sendToClaudeSession(session, prompt)
+    }
     this._clearReviewComments(repository)
     this._setBanner({
-      type: BannerType.ReviewSentToClaude,
-      chatName: session.name ?? 'Claude Code',
+      type: BannerType.ReviewSent,
+      queued: session.provider === 'codex',
+      chatName: session.name ?? reviewProviderNames[session.provider],
     })
   }
 

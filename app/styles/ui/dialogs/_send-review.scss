@@ -1,6 +1,17 @@
-// The dialog that sends the review comments of the Gitybara view to Claude
-#send-review-to-claude {
+#send-review {
   width: 560px;
+
+  .send-review-provider {
+    flex: 0 0 135px;
+  }
+
+  .send-review-chat {
+    min-width: 0;
+  }
+
+  .text-area-component textarea {
+    min-height: 60px;
+  }
 
   .send-review-comments {
     max-height: 180px;
@@ -14,6 +25,7 @@
     li {
       display: flex;
       flex-direction: column;
+      margin: 0;
       padding: var(--spacing-half) var(--spacing);
 
       & + li {
@@ -23,6 +35,7 @@
   }
 
   .send-review-comment-where {
+    overflow-wrap: anywhere;
     color: var(--text-secondary-color);
     font-size: var(--font-size-sm);
   }
@@ -39,13 +52,40 @@
   }
 
   .dialog-footer {
-    display: flex;
+    flex-flow: row wrap;
+    gap: var(--spacing);
     align-items: center;
     justify-content: space-between;
+
+    .button-group {
+      margin-left: auto;
+    }
+
+    button {
+      min-width: 90px;
+    }
   }
 
   .send-review-secondary-buttons {
     display: flex;
-    gap: var(--spacing-half);
+  }
+
+  @media (max-width: 500px) {
+    .send-review-provider {
+      flex-basis: 110px;
+    }
+
+    .dialog-footer {
+      flex-direction: column;
+      align-items: stretch;
+
+      .button-group {
+        margin-left: 0;
+      }
+
+      button {
+        flex: 1;
+      }
+    }
   }
 }
