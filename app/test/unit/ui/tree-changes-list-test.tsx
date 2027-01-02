@@ -65,6 +65,7 @@ function createProps(
       createChangesListItem('src/ui/app.tsx'),
       createChangesListItem('src/ui/changes/filter-changes-list.tsx'),
     ],
+    isSelectionDisabled: false,
     showChangesFilter: false,
     fileListFilter: defaultFilter,
     selectedItems: [],

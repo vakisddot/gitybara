@@ -25,7 +25,7 @@ import {
 import { fatalError } from '../lib/fatal-error'
 
 import { log as writeLog } from './log'
-import { UNSAFE_openDirectory } from './shell'
+import { openInBrowser, UNSAFE_openDirectory } from './shell'
 import { reportError } from './exception-reporting'
 import {
   enableSourceMaps,
@@ -55,6 +55,7 @@ import {
   showNotification,
 } from 'desktop-notifications'
 import { initializeDesktopNotifications } from './notifications'
+import { openNotificationSettings } from './notification-settings'
 import parseCommandLineArgs from 'minimist'
 import { CLIAction } from '../lib/cli-action'
 
@@ -245,8 +246,18 @@ async function handleCommandLineArguments(argv: string[]) {
   // `[executable path] --protocol-launcher "%1"`. Note that extra command
   // line arguments might be added by Chromium
   // (https://electronjs.org/docs/api/app#event-second-instance).
+  const isWindowsProtocolLaunch =
+    __WIN32__ && args['protocol-launcher'] === true
 
-  if (__WIN32__ && args['protocol-launcher'] === true) {
+  // On Linux the protocol handler is registered through a .desktop file
+  // (`Exec=... %u`), so the URL is passed as a plain argument without
+  // --protocol-launcher. macOS receives URLs through the `open-url` event
+  // instead, which Electron doesn't emit on Linux.
+  const prefixes = Array.from(possibleProtocols, p => `${p}://`)
+  const isLinuxProtocolLaunch =
+    __LINUX__ && argv.some(arg => prefixes.some(p => arg.startsWith(p)))
+
+  if (isWindowsProtocolLaunch || isLinuxProtocolLaunch) {
     // On Windows we'll end up getting called with something like
     // `--protocol-launcher --allow-file-access-from-files x-github-client://..`
     // which minimist naturally interprets as
@@ -257,7 +268,6 @@ async function handleCommandLineArguments(argv: string[]) {
     // sure that Chromium won't add more switches later on which is why we have
     // to resort to looking through all arguments looking for something that
     // appears to be an app url.
-    const prefixes = Array.from(possibleProtocols, p => `${p}://`)
     const matchingUrl = argv.find(arg => {
       if (prefixes.some(p => arg.startsWith(p))) {
         try {
@@ -601,23 +611,8 @@ app.on('ready', () => {
     reportError(error, { ...getExtraErrorContext(), ...extra }, nonFatal)
   })
 
-  ipcMain.handle('open-external', async (_, path: string) => {
-    const pathLowerCase = path.toLowerCase()
-    if (
-      pathLowerCase.startsWith('http://') ||
-      pathLowerCase.startsWith('https://')
-    ) {
-      log.info(`opening in browser: ${path}`)
-    }
-
-    try {
-      await shell.openExternal(path)
-      return true
-    } catch (e) {
-      log.error(`Call to openExternal failed: '${e}'`)
-      return false
-    }
-  })
+  ipcMain.handle('open-in-browser', (_, url) => openInBrowser(url))
+  ipcMain.handle('open-notification-settings', () => openNotificationSettings())
 
   /**
    * An event sent by the renderer asking for the app's architecture

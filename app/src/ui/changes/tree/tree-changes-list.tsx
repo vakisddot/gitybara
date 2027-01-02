@@ -41,6 +41,7 @@ type ChangesTreeDirectoryRow = Extract<
 type ChangesTreeFileRow = Extract<ChangesTreeListRow, { kind: 'file' }>
 
 interface ITreeChangesListViewProps {
+  readonly isSelectionDisabled: boolean
   /**
    * Changed files that remain after filtering, with fuzzy match metadata.
    * Directory rows are derived from these paths.
@@ -619,6 +620,7 @@ export class TreeChangesListView extends React.Component<ITreeChangesListViewPro
           getRowAriaLabel={this.getRowAriaLabel}
           invalidationProps={{
             visibleRows,
+            isSelectionDisabled: this.props.isSelectionDisabled,
             focusedFileId: this.props.focusedFileId,
             availableWidth: this.props.availableWidth,
           }}
@@ -630,6 +632,7 @@ export class TreeChangesListView extends React.Component<ITreeChangesListViewPro
 
 interface ITreeChangesListProps {
   readonly items: ReadonlyArray<IChangesListItem>
+  readonly isSelectionDisabled: boolean
   readonly showChangesFilter: boolean
   readonly fileListFilter: IFileListFilterState
   readonly selectedItems: ReadonlyArray<IChangesListItem>
@@ -818,6 +821,7 @@ export class TreeChangesList extends React.Component<ITreeChangesListProps> {
             : ''
         }
         selectedItems={this.props.selectedItems}
+        isSelectionDisabled={this.props.isSelectionDisabled}
         focusedFileId={this.props.focusedFileId}
         collapsedDirectoryIds={this.props.collapsedDirectoryIds}
         rowHeight={this.props.rowHeight}

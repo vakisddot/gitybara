@@ -216,6 +216,7 @@ describe('Markdown file previews', () => {
         repository: new Repository('unused', 1, null, false),
         file,
         readOnly: true,
+        isLoadingDiff: false,
         diff: {
           kind: DiffType.Text,
           text: '',
@@ -234,7 +235,6 @@ describe('Markdown file previews', () => {
         hideWhitespaceInDiff: false,
         showSideBySideDiff: false,
         showDiffCheckMarks: false,
-        onOpenBinaryFile: () => {},
         onChangeImageDiffType: () => {},
         onHideWhitespaceInDiffChanged: () => {},
       }

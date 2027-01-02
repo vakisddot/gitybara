@@ -323,7 +323,7 @@ class UpdateStore {
       this.newReleases = await tryGenerateReleaseSummary()
     }
 
-    if (this.newReleases === null) {
+    if (this.newReleases === null || this.newReleases.length === 0) {
       return false
     }
 

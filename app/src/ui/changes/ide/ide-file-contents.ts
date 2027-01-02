@@ -2,6 +2,7 @@ import { readFile, stat, writeFile } from 'fs/promises'
 import * as Path from 'path'
 
 import { Repository } from '../../../models/repository'
+import { withRepositoryGitOperation } from '../../../lib/git/repository-operation'
 import { getBlobContents } from '../../../lib/git/show'
 
 /** Files larger than this are not shown, to keep the viewer responsive. */
@@ -94,7 +95,9 @@ export function writeIdeFileLines(
   lines: ReadonlyArray<string>,
   format: IFileFormat
 ): Promise<void> {
-  return writeFile(Path.join(repository.path, path), joinLines(lines, format))
+  return withRepositoryGitOperation(repository.path, 'mutation', () =>
+    writeFile(Path.join(repository.path, path), joinLines(lines, format))
+  )
 }
 
 /** Whether the lines are short enough to be worth syntax highlighting. */

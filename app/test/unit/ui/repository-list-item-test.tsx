@@ -91,7 +91,7 @@ describe('RepositoryListItem', () => {
           new CloningRepository('repo', 'https://github.com/me/repo.git')
         }
         isFavorite={false}
-        onSetRepositoryFavorite={assert.fail}
+        onSetRepositoryFavorite={() => assert.fail()}
         needsDisambiguation={false}
         matches={noMatches}
         aheadBehind={null}
@@ -108,7 +108,7 @@ describe('RepositoryListItem', () => {
       <RepositoryListItem
         repository={repository}
         isFavorite={false}
-        onSetRepositoryFavorite={assert.fail}
+        onSetRepositoryFavorite={() => assert.fail()}
         needsDisambiguation={false}
         matches={noMatches}
         aheadBehind={{ ahead: 2, behind: 1 }}
@@ -134,7 +134,7 @@ describe('RepositoryListItem', () => {
       <RepositoryListItem
         repository={repository}
         isFavorite={false}
-        onSetRepositoryFavorite={assert.fail}
+        onSetRepositoryFavorite={() => assert.fail()}
         needsDisambiguation={true}
         matches={noMatches}
         aheadBehind={null}
@@ -155,7 +155,7 @@ describe('RepositoryListItem', () => {
       <RepositoryListItem
         repository={repository}
         isFavorite={false}
-        onSetRepositoryFavorite={assert.fail}
+        onSetRepositoryFavorite={() => assert.fail()}
         needsDisambiguation={true}
         matches={noMatches}
         aheadBehind={null}

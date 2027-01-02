@@ -1,4 +1,6 @@
 import * as React from 'react'
+import { isAssistedCommitRepositoryLocked } from '../../models/assisted-commit-run'
+import { isRepositoryAffectedByAssistedCommit } from '../../lib/git/repository-operation'
 import { Dispatcher } from '../dispatcher'
 import * as octicons from '../octicons/octicons.generated'
 import { OcticonSymbol, syncClockwise } from '../octicons'
@@ -9,6 +11,8 @@ import {
 import { Resizable } from '../resizable'
 import { TipState } from '../../models/tip'
 import { ToolbarDropdown, DropdownState } from './dropdown'
+import { ToolbarButton } from './button'
+import { enablePullRequestActions } from '../../lib/feature-flag'
 import {
   FoldoutType,
   IConstrainedValue,
@@ -18,7 +22,8 @@ import {
 import { BranchesContainer, PullRequestBadge } from '../branches'
 import { assertNever } from '../../lib/fatal-error'
 import { BranchesTab } from '../../models/branches-tab'
-import { PullRequest } from '../../models/pull-request'
+import { getPullRequestCommitRef, PullRequest } from '../../models/pull-request'
+import { CIStatus } from '../branches/ci-status'
 import classNames from 'classnames'
 import { dragAndDropManager } from '../../lib/drag-and-drop-manager'
 import { DragType } from '../../models/drag-drop'
@@ -29,7 +34,6 @@ import { PopupType } from '../../models/popup'
 import { generateBranchContextMenuItems } from '../branches/branch-list-item-context-menu'
 import { showContextualMenu } from '../../lib/menu-item'
 import { Emoji } from '../../lib/emoji'
-import { enableResizingToolbarButtons } from '../../lib/feature-flag'
 
 interface IBranchDropdownProps {
   readonly dispatcher: Dispatcher
@@ -91,9 +95,19 @@ interface IBranchDropdownProps {
  */
 export class BranchDropdown extends React.Component<IBranchDropdownProps> {
   private badgeRef: HTMLElement | null = null
+  private pullRequestButton = React.createRef<ToolbarButton>()
+  private openedFromPullRequestButton = false
 
   private renderBranchFoldout = (): JSX.Element | null => {
     const repositoryState = this.props.repositoryState
+    if (
+      isAssistedCommitRepositoryLocked(
+        repositoryState.changesState.assistedCommit
+      ) ||
+      isRepositoryAffectedByAssistedCommit(this.props.repository.path)
+    ) {
+      return null
+    }
     const branchesState = repositoryState.branchesState
 
     const tip = repositoryState.branchesState.tip
@@ -122,8 +136,19 @@ export class BranchDropdown extends React.Component<IBranchDropdownProps> {
 
   private onDropDownStateChanged = (state: DropdownState) => {
     // Don't allow opening the drop down when checkout is in progress
-    if (state === 'open' && this.props.repositoryState.checkoutProgress) {
+    if (
+      state === 'open' &&
+      (this.props.repositoryState.checkoutProgress ||
+        isAssistedCommitRepositoryLocked(
+          this.props.repositoryState.changesState.assistedCommit
+        ) ||
+        isRepositoryAffectedByAssistedCommit(this.props.repository.path))
+    ) {
       return
+    }
+
+    if (this.props.showCIStatusPopover) {
+      this.closePopover()
     }
 
     this.props.onDropDownStateChanged(state)
@@ -142,7 +167,9 @@ export class BranchDropdown extends React.Component<IBranchDropdownProps> {
     let title: string
     let description = __DARWIN__ ? 'Current Branch' : 'Current branch'
     let canOpen = true
-    let disabled = false
+    let disabled =
+      isAssistedCommitRepositoryLocked(changesState.assistedCommit) ||
+      isRepositoryAffectedByAssistedCommit(this.props.repository.path)
     let tooltip: string
 
     if (this.props.currentPullRequest) {
@@ -195,40 +222,11 @@ export class BranchDropdown extends React.Component<IBranchDropdownProps> {
     }
 
     const isOpen = this.props.isOpen
-    const currentState: DropdownState = isOpen && canOpen ? 'open' : 'closed'
+    const currentState: DropdownState =
+      isOpen && canOpen && !disabled ? 'open' : 'closed'
     const buttonClassName = classNames('branch-toolbar-button', 'nudge-arrow', {
       'nudge-arrow-up': this.props.shouldNudge,
     })
-
-    if (!enableResizingToolbarButtons()) {
-      return (
-        <>
-          <ToolbarDropdown
-            className="branch-button"
-            icon={icon}
-            iconClassName={iconClassName}
-            title={title}
-            description={description}
-            onContextMenu={this.onBranchToolbarButtonContextMenu}
-            tooltip={isOpen ? undefined : tooltip}
-            onDropdownStateChanged={this.onDropDownStateChanged}
-            dropdownContentRenderer={this.renderBranchFoldout}
-            dropdownState={currentState}
-            disabled={disabled}
-            showDisclosureArrow={canOpen}
-            progressValue={progressValue}
-            buttonClassName={buttonClassName}
-            onMouseEnter={this.onMouseEnter}
-            onlyShowTooltipWhenOverflowed={true}
-            isOverflowed={isDescriptionOverflowed}
-            enableFocusTrap={enableFocusTrap}
-          >
-            {this.renderPullRequestInfo()}
-          </ToolbarDropdown>
-          {this.props.showCIStatusPopover && this.renderPopover()}
-        </>
-      )
-    }
 
     // Properties to override the default foldout style for the branch dropdown.
     // The min width of the foldout is different from `branchDropdownWidth.min`
@@ -274,6 +272,7 @@ export class BranchDropdown extends React.Component<IBranchDropdownProps> {
           </ToolbarDropdown>
           {this.props.showCIStatusPopover && this.renderPopover()}
         </Resizable>
+        {this.renderPullRequestButton()}
       </>
     )
   }
@@ -431,36 +430,78 @@ export class BranchDropdown extends React.Component<IBranchDropdownProps> {
     })
   }
 
-  private onBadgeClick = () => {
-    // The badge can't be clicked while the CI status popover is shown, because
-    // in that case the Popover component will recognize the "click outside"
-    // event and close the popover.
-    this.props.dispatcher.closeFoldout(FoldoutType.Branch)
-    this.openPopover()
+  private renderPullRequestButton() {
+    const pr = this.props.currentPullRequest
+    if (pr === null || !enablePullRequestActions()) {
+      return null
+    }
+
+    const prNumber = `#${pr.pullRequestNumber}`
+    const title = `${prNumber} ${pr.title}`
+    return (
+      <ToolbarButton
+        ref={this.pullRequestButton}
+        className="pull-request-button"
+        icon={pr.draft ? octicons.gitPullRequestDraft : octicons.gitPullRequest}
+        description={
+          <>
+            <CIStatus
+              dispatcher={this.props.dispatcher}
+              repository={pr.base.gitHubRepository}
+              localRepository={this.props.repository}
+              commitRef={getPullRequestCommitRef(pr.pullRequestNumber)}
+              focusable={false}
+            />
+            <span className="pr-kind">
+              {pr.draft ? 'Draft pull request' : 'Pull request'}
+            </span>
+          </>
+        }
+        title={
+          <>
+            {prNumber}
+            <span className="pr-title"> {pr.title}</span>
+          </>
+        }
+        tooltip={title}
+        ariaLabel={`Show checks for pull request ${title}`}
+        ariaExpanded={this.props.showCIStatusPopover}
+        ariaHaspopup={true}
+        onClick={this.onPullRequestClick}
+      />
+    )
   }
 
-  private openPopover = () => {
+  private onPullRequestClick = () => this.toggleChecks(true)
+
+  private onBadgeClick = () => this.toggleChecks(false)
+
+  private toggleChecks(fromPullRequestButton: boolean) {
+    this.props.dispatcher.closeFoldout(FoldoutType.Branch)
+
+    if (this.props.showCIStatusPopover) {
+      this.closePopover()
+      return
+    }
+
+    this.openedFromPullRequestButton = fromPullRequestButton
     this.props.dispatcher.setShowCIStatusPopover(true)
   }
 
   private closePopover = (event?: MouseEvent) => {
-    if (event === undefined) {
-      this.props.dispatcher.setShowCIStatusPopover(false)
-      return
-    }
-
-    const { target } = event
-    const prBadgeElem = document.getElementById('pr-badge')
+    const target = event?.target
+    const button = this.pullRequestButton.current?.wrapperRef.current
     const rerunDialog = document.getElementById('rerun-check-runs')
     if (
-      target !== null &&
       target instanceof Node &&
-      ((prBadgeElem !== null && prBadgeElem.contains(target)) ||
+      (this.badgeRef?.contains(target) ||
+        button?.contains(target) ||
         (rerunDialog !== null && rerunDialog.contains(target)))
     ) {
       return
     }
 
+    this.openedFromPullRequestButton = false
     this.props.dispatcher.setShowCIStatusPopover(false)
   }
 
@@ -489,8 +530,14 @@ export class BranchDropdown extends React.Component<IBranchDropdownProps> {
         prNumber={pr.pullRequestNumber}
         dispatcher={this.props.dispatcher}
         repository={pr.base.gitHubRepository}
+        localRepository={this.props.repository}
         branchName={currentBranchName}
-        anchor={this.badgeRef}
+        anchor={
+          this.openedFromPullRequestButton
+            ? this.pullRequestButton.current?.wrapperRef.current ??
+              this.badgeRef
+            : this.badgeRef
+        }
         closePopover={this.closePopover}
       />
     )
@@ -512,6 +559,7 @@ export class BranchDropdown extends React.Component<IBranchDropdownProps> {
         number={pr.pullRequestNumber}
         dispatcher={this.props.dispatcher}
         repository={pr.base.gitHubRepository}
+        localRepository={this.props.repository}
         onBadgeRef={this.onBadgeRef}
         onBadgeClick={this.onBadgeClick}
         showCIStatusPopover={this.props.showCIStatusPopover}

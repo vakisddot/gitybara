@@ -75,24 +75,20 @@ version of Claude Code.
 
 ## Run it locally
 
-Use the Node.js version in [`.nvmrc`](.nvmrc). Yarn is included in this
-repository. On Windows, you also need Git, Python 3, and the Visual C++ Build
+Use the Node.js version in [`.nvmrc`](.nvmrc). Use the npm version bundled with Node.js. On Windows, you also need Git, Python 3, and the Visual C++ Build
 Tools. See the [setup guides](docs/contributing/setup.md) for more help with
 your system. Those guides come from GitHub Desktop and still use its name.
 
 Clone this repository, open a terminal in its folder, and run:
 
 ```sh
-node vendor/yarn-1.21.1.js install
-node vendor/yarn-1.21.1.js build:dev
-node vendor/yarn-1.21.1.js start
+npm ci
+npm run build:dev
+npm start
 ```
 
-Build once before starting the app. After that, use the last command to start
-it. On Windows x64, the build is in `dist/Gitybara-dev-win32-x64`.
-
-> **Build notes:** `build:dev` clears the `dist` folder before building. The dev
-> server uses port 3000 by default. Stop it before starting another copy.
+On Windows x64, the build is in `dist/Gitybara-dev-win32-x64`.
+Forge builds it on first start if needed. Rebuilding clears the dist folder.
 
 ## Run repository apps
 

@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert'
-import { mkdir, unlink, writeFile } from 'fs/promises'
+import { mkdir, readFile, unlink, writeFile } from 'fs/promises'
 import * as path from 'path'
 import { exec } from 'dugite'
 
@@ -12,8 +12,10 @@ import {
   MaxHighlightedFileLength,
   MaxViewableFileSize,
   readIdeFileContents,
+  writeIdeFileLines,
   splitIntoLines,
 } from '../../src/ui/changes/ide/ide-file-contents'
+import { protectAssistedCommitResources } from '../../src/lib/git/repository-operation'
 import { setupEmptyRepository } from '../helpers/repositories'
 
 describe('ide-file-contents', () => {
@@ -110,6 +112,27 @@ describe('ide-file-contents', () => {
         size: MaxViewableFileSize + 1,
       })
     })
+  })
+
+  it('protects files during assisted commits and allows saving again afterwards', async t => {
+    const repo = await setupEmptyRepository(t)
+    const file = path.join(repo.path, 'a.txt')
+    await writeFile(file, 'original\n')
+    const save = () =>
+      writeIdeFileLines(repo, 'a.txt', ['edited'], {
+        lineEnding: '\n',
+        hasByteOrderMark: false,
+        endsWithNewline: true,
+      })
+    const protection = protectAssistedCommitResources(repo.path)
+    try {
+      await assert.rejects(save, /assisted commit/i)
+      assert.equal(await readFile(file, 'utf8'), 'original\n')
+    } finally {
+      protection.release()
+    }
+    await save()
+    assert.equal(await readFile(file, 'utf8'), 'edited\n')
   })
 
   describe('readIdeFileContents', () => {

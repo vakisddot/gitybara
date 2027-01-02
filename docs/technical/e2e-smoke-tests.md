@@ -78,7 +78,7 @@ If `DESKTOP_E2E_APP_MODE=unpackaged`, the fixture launches `out/main.js`
 instead of a packaged executable.
 
 This mode exists for local iteration. It avoids the need to fully package and
-sign the app just to run the smoke suite while still using a production webpack
+sign the app just to run the smoke suite while still using a production esbuild
 bundle and staged resources.
 
 ## Local Commands
@@ -88,7 +88,7 @@ The branch adds two ways to run the suite locally.
 ### Packaged mode
 
 ```bash
-yarn test:e2e:packaged
+npm run test:e2e:packaged
 ```
 
 This builds a packaged production app and then runs the E2E suite.
@@ -96,22 +96,22 @@ This builds a packaged production app and then runs the E2E suite.
 ### Unpackaged mode
 
 ```bash
-yarn test:e2e:unpackaged
+npm run test:e2e:unpackaged
 ```
 
 This builds a production-configured staged app in `out/` and runs the same E2E
 suite against `out/main.js`.
 
-The unpackaged build path uses `DESKTOP_SKIP_PACKAGE=1` so `script/build.ts`
+The unpackaged build path uses `DESKTOP_SKIP_PACKAGE=1` so `script/forge.ts`
 stages the app without invoking the final packaging step.
 
 ### Default alias
 
 ```bash
-yarn test:e2e
+npm run test:e2e
 ```
 
-This remains the packaged path and is equivalent to `yarn test:e2e:packaged`.
+This remains the packaged path and is equivalent to `npm run test:e2e:packaged`.
 
 ## Smoke Repository Setup
 
@@ -138,7 +138,10 @@ Updater behavior is tested through a local HTTP server defined in
 
 `app/app-info.ts` now uses `DESKTOP_E2E_UPDATES_URL` when present. This is what
 lets E2E builds point the app at the local mock update server instead of the
-real update service.
+real update service. When `DESKTOP_E2E_UPDATES_URL` is set, `__CHANGELOG_URL__`
+also resolves to `/changelog.json` on the same mock server (unless overridden
+with `DESKTOP_E2E_CHANGELOG_URL`), preventing release notes fetches from hitting
+`central.github.com` during E2E runs.
 
 ### macOS behavior
 
@@ -185,11 +188,11 @@ It currently:
 - packages the app
 - installs the app on macOS and Windows
 - exports `DESKTOP_E2E_APP_PATH`
-- runs `yarn test:e2e:run:packaged`
+- runs `npm run test:e2e:run:packaged`
 - uploads `playwright-videos` as artifacts so traces and videos are retained
 
 The CI job intentionally tests production-like packaged or installed artifacts.
-This catches failures that do not show up when running only webpack output.
+This catches failures that do not show up when running only unpackaged output.
 
 ## Windows-Specific Notes
 
@@ -232,8 +235,8 @@ useful assertions.
 
 ## When To Use Which Mode
 
-- Use `yarn test:e2e:unpackaged` when iterating locally on the smoke suite or
+- Use `npm run test:e2e:unpackaged` when iterating locally on the smoke suite or
   nearby app behavior.
-- Use `yarn test:e2e:packaged` when you need parity with the packaged runtime.
+- Use `npm run test:e2e:packaged` when you need parity with the packaged runtime.
 - Rely on the CI `e2e-smoke` job for the final check against production-like
   packaged and installed artifacts.

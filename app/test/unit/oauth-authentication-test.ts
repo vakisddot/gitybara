@@ -7,6 +7,7 @@ import {
   getOAuthAuthorizationURL,
   getHTMLURL,
 } from '../../src/lib/api'
+import { updateEndpointVersion } from '../../src/lib/endpoint-capabilities'
 import { exchangeOAuthToken } from '../../src/lib/oauth-token'
 import { shell } from '../../src/lib/app-shell'
 import { AccountsStore } from '../../src/lib/stores/accounts-store'
@@ -44,9 +45,12 @@ function deferred<T>() {
 }
 
 interface IAuthenticationResponses {
+  readonly featureFlag?: () => Promise<Response>
   readonly exchange?: () => Promise<Response>
   readonly user?: () => Promise<Response>
   readonly revoke?: (init?: RequestInit) => Promise<Response>
+  /** Reauthenticate this login instead of starting a new sign-in. */
+  readonly expectedLogin?: string
 }
 
 async function createAuthentication(
@@ -74,13 +78,16 @@ async function createAuthentication(
     disposeUpdates.dispose()
     signInStore.reset()
   })
-  t.mock.method(shell, 'openExternal', async () => true)
+  const openInBrowser = t.mock.method(shell, 'openInBrowser', async () => true)
   const fetchMock = t.mock.method(
     globalThis,
     'fetch',
     async (input: RequestInfo | URL, init?: RequestInit) => {
       assert.ok(typeof input === 'string')
       const url = new URL(input)
+      if (url.hostname === 'central.github.com') {
+        return responses.featureFlag?.() ?? Response.json({ enabled: true })
+      }
       if (url.pathname === '/login/oauth/access_token') {
         return responses.exchange?.() ?? Response.json(oauthResponse)
       }
@@ -127,8 +134,18 @@ async function createAuthentication(
     }
   )
 
-  signInStore.beginDotComSignIn(result => results.push(result))
+  const onResult = (result: SignInResult) => results.push(result)
+  if (responses.expectedLogin === undefined) {
+    signInStore.beginDotComSignIn(onResult)
+  } else {
+    signInStore.beginSignInForAccount(
+      endpoint,
+      responses.expectedLogin,
+      onResult
+    )
+  }
   await signInStore.authenticateWithBrowser()
+  fetchMock.mock.resetCalls()
   const state = signInStore.getState()
   assert.ok(state?.kind === SignInStep.Authentication)
   assert.ok(state.oauthState)
@@ -148,23 +165,77 @@ async function createAuthentication(
     revoked,
     action,
     fetchMock,
+    openInBrowser,
   }
 }
 
 describe('OAuth API integration', () => {
+  it('requests Copilot license information with the copilot_iap_max_sku GraphQL feature', async t => {
+    const fetchMock = t.mock.method(
+      globalThis,
+      'fetch',
+      async (_input: RequestInfo | URL, _init?: RequestInit) =>
+        Response.json({
+          data: {
+            viewer: {
+              copilotEndpoints: { api: 'https://api.githubcopilot.com' },
+              copilotLicenseType: 'none',
+              isCopilotDesktopEnabled: false,
+            },
+          },
+        })
+    )
+    const api = new API(endpoint, 'test-token', undefined, false)
+
+    await api.fetchUserCopilotInfo()
+
+    assert.strictEqual(fetchMock.mock.callCount(), 1)
+    const [url, init] = fetchMock.mock.calls[0].arguments
+    assert.strictEqual(url, `${endpoint}/graphql`)
+    const features = new Headers(init?.headers).get('GraphQL-Features')
+    assert.deepStrictEqual(
+      features
+        ?.split(',')
+        .map(feature => feature.trim())
+        .sort(),
+      ['copilot_iap_max_sku']
+    )
+  })
+
   for (const shortLived of [false, true]) {
-    for (const [apiEndpoint, htmlHost, supportsRefresh] of [
-      [endpoint, 'github.com', true],
+    for (const [apiEndpoint, htmlHost, ghesVersion, supportsRefresh] of [
+      [endpoint, 'github.com', undefined, true],
       [
-        'https://enterprise.example.com/api/v3',
-        'enterprise.example.com',
+        'https://enterprise-unknown.example.com/api/v3',
+        'enterprise-unknown.example.com',
+        undefined,
         false,
       ],
-      ['https://api.customer.ghe.com', 'customer.ghe.com', true],
+      [
+        'https://enterprise-322.example.com/api/v3',
+        'enterprise-322.example.com',
+        '3.22.9',
+        false,
+      ],
+      [
+        'https://enterprise-323.example.com/api/v3',
+        'enterprise-323.example.com',
+        '3.23.0',
+        true,
+      ],
+      ['https://api.customer.ghe.com', 'customer.ghe.com', undefined, true],
     ] as const) {
       it(`preserves scopes with short-lived tokens ${shortLived} at ${apiEndpoint}`, () => {
+        if (ghesVersion !== undefined) {
+          updateEndpointVersion(apiEndpoint, ghesVersion)
+        }
         const url = new URL(
-          getOAuthAuthorizationURL(apiEndpoint, 'csrf-state', shortLived)
+          getOAuthAuthorizationURL(
+            apiEndpoint,
+            'csrf-state',
+            undefined,
+            shortLived
+          )
         )
         assert.strictEqual(url.pathname, '/login/oauth/authorize')
         assert.strictEqual(url.searchParams.get('state'), 'csrf-state')
@@ -369,6 +440,74 @@ describe('OAuth API integration', () => {
 })
 
 describe('OAuth sign-in integration', { timeout: 10_000 }, () => {
+  for (const enabled of [false, true]) {
+    it(`requests offline_access only when Central enables it (${enabled})`, async t => {
+      const harness = await createAuthentication(t, {
+        featureFlag: async () => Response.json({ enabled }),
+      })
+      const path = harness.openInBrowser.mock.calls[0].arguments[0]
+      assert.ok(path)
+      const url = new URL(path)
+      assert.strictEqual(
+        url.searchParams.get('scope')?.split(' ').includes('offline_access'),
+        enabled
+      )
+    })
+  }
+
+  it('opens legacy sign-in when Central is unavailable', async t => {
+    const harness = await createAuthentication(t, {
+      featureFlag: async () => {
+        throw new Error('Central unavailable')
+      },
+    })
+    const path = harness.openInBrowser.mock.calls[0].arguments[0]
+    assert.ok(path)
+    const url = new URL(path)
+    assert.deepStrictEqual(url.searchParams.get('scope')?.split(' '), [
+      'repo',
+      'user',
+      'workflow',
+    ])
+  })
+
+  for (const restart of [false, true]) {
+    it(`does not open a stale browser after ${
+      restart ? 'restarting' : 'cancelling'
+    } during the rollout check`, async t => {
+      const accounts = new AccountsStore(
+        new InMemoryStore(),
+        new AsyncInMemoryStore()
+      )
+      const store = new SignInStore(accounts)
+      t.after(() => store.reset())
+      const response = deferred<Response>()
+      const started = deferred<void>()
+      t.mock.method(globalThis, 'fetch', async () => {
+        started.resolve()
+        return response.promise
+      })
+      const openInBrowser = t.mock.method(
+        shell,
+        'openInBrowser',
+        async () => true
+      )
+      store.beginDotComSignIn()
+      const pending = store.authenticateWithBrowser()
+      await started.promise
+      if (restart) {
+        store.beginDotComSignIn()
+      } else {
+        store.reset()
+      }
+      const state = store.getState()
+      response.resolve(Response.json({ enabled: true }))
+      await pending
+      assert.strictEqual(store.getState(), state)
+      assert.strictEqual(openInBrowser.mock.callCount(), 0)
+    })
+  }
+
   it('emits success only after saving credentials and keeps refresh secrets out of public state', async t => {
     const harness = await createAuthentication(t)
     const started = deferred<void>()
@@ -443,6 +582,40 @@ describe('OAuth sign-in integration', { timeout: 10_000 }, () => {
     assert.deepStrictEqual(await harness.accountsStore.getAll(), [])
     assert.ok(!state.error.message.includes(oauthResponse.refresh_token))
     assert.deepStrictEqual(harness.revoked, [oauthResponse.access_token])
+  })
+
+  it('rejects a different identity during reauthentication before saving it', async t => {
+    const harness = await createAuthentication(t, { expectedLogin: 'mona' })
+    await harness.signInStore.resolveOAuthRequest(harness.action)
+    await setImmediate()
+
+    const state = harness.signInStore.getState()
+    assert.ok(state?.kind === SignInStep.Authentication)
+    assert.match(
+      state.error?.message ?? '',
+      /Please sign in as mona on github\.com/
+    )
+    assert.strictEqual(state.loading, false)
+    assert.strictEqual(state.expectedLogin, 'mona')
+    assert.deepStrictEqual(harness.authenticated, [])
+    assert.deepStrictEqual(harness.results, [])
+    assert.deepStrictEqual(await harness.accountsStore.getAll(), [])
+    assert.deepStrictEqual(harness.revoked, [oauthResponse.access_token])
+  })
+
+  it('accepts the expected identity case-insensitively', async t => {
+    const harness = await createAuthentication(t, { expectedLogin: 'OCTOCAT' })
+    await harness.signInStore.resolveOAuthRequest(harness.action)
+    await setImmediate()
+
+    assert.strictEqual(harness.signInStore.getState()?.kind, SignInStep.Success)
+    assert.strictEqual(harness.results.length, 1)
+    assert.strictEqual(harness.results[0].kind, 'success')
+    assert.deepStrictEqual(
+      (await harness.accountsStore.getAll()).map(a => a.login),
+      ['octocat']
+    )
+    assert.deepStrictEqual(harness.revoked, [])
   })
 
   it('ignores duplicate OAuth callbacks while exchange is in flight', async t => {
@@ -563,6 +736,40 @@ describe('OAuth sign-in integration', { timeout: 10_000 }, () => {
     assert.deepStrictEqual(harness.revoked, [])
     assert.strictEqual(harness.fetchMock.mock.callCount(), 1)
   })
+
+  for (const { errorCode, expectedMessage } of [
+    {
+      errorCode: 'unverified_user_email',
+      expectedMessage:
+        'Your GitHub account must have a verified primary email address. Please verify your primary email address in your GitHub settings and try again.',
+    },
+    {
+      errorCode: 'bad_verification_code',
+      expectedMessage:
+        'The sign-in authorization code is invalid or has expired. Please try signing in again.',
+    },
+  ]) {
+    it(`surfaces actionable sign-in error for ${errorCode} without leaking server description`, async t => {
+      const harness = await createAuthentication(t, {
+        exchange: async () =>
+          Response.json({
+            error: errorCode,
+            error_description: 'secret-server-description',
+          }),
+      })
+      await harness.signInStore.resolveOAuthRequest(harness.action)
+      await setImmediate()
+      const state = harness.signInStore.getState()
+      assert.ok(state?.kind === SignInStep.Authentication)
+      assert.strictEqual(state.error?.message, expectedMessage)
+      assert.ok(!state.error?.message.includes('secret-server-description'))
+      assert.strictEqual(state.loading, false)
+      assert.deepStrictEqual(harness.authenticated, [])
+      assert.deepStrictEqual(harness.results, [])
+      assert.deepStrictEqual(await harness.accountsStore.getAll(), [])
+      assert.deepStrictEqual(harness.revoked, [])
+    })
+  }
 
   it('does not revoke installed credentials when publication cancels the sign-in flow', async t => {
     const harness = await createAuthentication(t)
@@ -685,5 +892,233 @@ describe('OAuth sign-in integration', { timeout: 10_000 }, () => {
     assert.strictEqual(harness.fetchMock.mock.callCount(), 0)
     assert.deepStrictEqual(harness.results, [])
     assert.deepStrictEqual(harness.authenticated, [])
+  })
+
+  it('requests offline_access and signs in with refreshable credentials on GHES >= 3.23', async t => {
+    const ghesEndpoint = 'https://ghes-323-signin.example.com/api/v3'
+    const dataStore = new InMemoryStore()
+    const secureStore = new AsyncInMemoryStore()
+    const accountsStore = new AccountsStore(dataStore, secureStore)
+    await accountsStore.getAll()
+    t.after(API.setTokenProvider(accountsStore.resolveToken))
+    const signInStore = new SignInStore(accountsStore)
+    const results: SignInResult[] = []
+    t.after(() => signInStore.reset())
+
+    const openInBrowser = t.mock.method(
+      shell,
+      'openInBrowser',
+      async () => true
+    )
+    t.mock.method(
+      globalThis,
+      'fetch',
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        assert.ok(typeof input === 'string')
+        const url = new URL(input)
+        if (url.hostname === 'central.github.com') {
+          return Response.json({ enabled: true })
+        }
+        if (url.pathname === '/api/v3/meta') {
+          assert.strictEqual(init?.method, 'HEAD')
+          return new Response(null, {
+            status: 200,
+            headers: { 'x-github-enterprise-version': '3.23.0' },
+          })
+        }
+        if (url.pathname === '/login/oauth/access_token') {
+          return Response.json(oauthResponse)
+        }
+        switch (url.pathname) {
+          case '/api/v3/user':
+            return Response.json(userResponse)
+          case '/api/v3/user/emails':
+            return Response.json([
+              {
+                email: 'octocat@example.com',
+                primary: true,
+                verified: true,
+                visibility: null,
+              },
+            ])
+          case '/api/v3/desktop_internal/features':
+            return Response.json({ features: [] })
+          case '/api/v3/graphql':
+            return Response.json({
+              data: {
+                viewer: {
+                  copilotEndpoints: { api: 'https://api.githubcopilot.com' },
+                  copilotLicenseType: 'none',
+                  isCopilotDesktopEnabled: false,
+                },
+              },
+            })
+          default:
+            throw new Error(`Unexpected test request: ${url.pathname}`)
+        }
+      }
+    )
+
+    signInStore.beginSignInForAccount(ghesEndpoint, 'octocat', result =>
+      results.push(result)
+    )
+    await signInStore.authenticateWithBrowser()
+
+    assert.strictEqual(openInBrowser.mock.callCount(), 1)
+    const rawAuthUrl = openInBrowser.mock.calls[0].arguments[0]
+    assert.ok(typeof rawAuthUrl === 'string')
+    const authUrl = new URL(rawAuthUrl)
+    assert.deepStrictEqual(authUrl.searchParams.get('scope')?.split(' '), [
+      'repo',
+      'user',
+      'workflow',
+      'offline_access',
+    ])
+
+    const state = signInStore.getState()
+    assert.ok(state?.kind === SignInStep.Authentication)
+    assert.ok(state.oauthState)
+    await signInStore.resolveOAuthRequest({
+      name: 'oauth',
+      code: 'browser-code',
+      state: state.oauthState.state,
+    })
+    await setImmediate()
+
+    assert.strictEqual(signInStore.getState()?.kind, SignInStep.Success)
+    assert.strictEqual(results.length, 1)
+    assert.strictEqual(results[0].kind, 'success')
+    const [account] = await accountsStore.getAll()
+    assert.strictEqual(account.endpoint, ghesEndpoint)
+    assert.strictEqual(account.token, oauthResponse.access_token)
+  })
+
+  it('signs in to GHES < 3.23 without requesting offline_access or logging a warning', async t => {
+    const ghesEndpoint = 'https://ghes-322-signin.example.com/api/v3'
+    const dataStore = new InMemoryStore()
+    const secureStore = new AsyncInMemoryStore()
+    const accountsStore = new AccountsStore(dataStore, secureStore)
+    await accountsStore.getAll()
+    t.after(API.setTokenProvider(accountsStore.resolveToken))
+    const signInStore = new SignInStore(accountsStore)
+    const results: SignInResult[] = []
+    t.after(() => signInStore.reset())
+
+    const openInBrowser = t.mock.method(
+      shell,
+      'openInBrowser',
+      async () => true
+    )
+    const warn = t.mock.method(log, 'warn')
+    t.mock.method(
+      globalThis,
+      'fetch',
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        assert.ok(typeof input === 'string')
+        const url = new URL(input)
+        if (url.pathname === '/api/v3/meta') {
+          assert.strictEqual(init?.method, 'HEAD')
+          return new Response(null, {
+            status: 200,
+            headers: { 'x-github-enterprise-version': '3.22.9' },
+          })
+        }
+        if (url.pathname === '/login/oauth/access_token') {
+          return Response.json({ access_token: 'plain-ghes-token' })
+        }
+        switch (url.pathname) {
+          case '/api/v3/user':
+            return Response.json(userResponse)
+          case '/api/v3/user/emails':
+            return Response.json([
+              {
+                email: 'octocat@example.com',
+                primary: true,
+                verified: true,
+                visibility: null,
+              },
+            ])
+          case '/api/v3/desktop_internal/features':
+            return Response.json({ features: [] })
+          case '/api/v3/graphql':
+            return Response.json({
+              data: {
+                viewer: {
+                  copilotEndpoints: { api: 'https://api.githubcopilot.com' },
+                  copilotLicenseType: 'none',
+                  isCopilotDesktopEnabled: false,
+                },
+              },
+            })
+          default:
+            throw new Error(`Unexpected test request: ${url.pathname}`)
+        }
+      }
+    )
+
+    signInStore.beginSignInForAccount(ghesEndpoint, 'octocat', result =>
+      results.push(result)
+    )
+    await signInStore.authenticateWithBrowser()
+
+    assert.strictEqual(openInBrowser.mock.callCount(), 1)
+    const rawAuthUrl = openInBrowser.mock.calls[0].arguments[0]
+    assert.ok(typeof rawAuthUrl === 'string')
+    const authUrl = new URL(rawAuthUrl)
+    assert.deepStrictEqual(authUrl.searchParams.get('scope')?.split(' '), [
+      'repo',
+      'user',
+      'workflow',
+    ])
+
+    const state = signInStore.getState()
+    assert.ok(state?.kind === SignInStep.Authentication)
+    assert.ok(state.oauthState)
+    await signInStore.resolveOAuthRequest({
+      name: 'oauth',
+      code: 'browser-code',
+      state: state.oauthState.state,
+    })
+    await setImmediate()
+
+    assert.strictEqual(signInStore.getState()?.kind, SignInStep.Success)
+    assert.strictEqual(results.length, 1)
+    assert.strictEqual(results[0].kind, 'success')
+    assert.deepStrictEqual(
+      warn.mock.calls.map(call => call.arguments),
+      []
+    )
+  })
+
+  it('does not open the browser if sign-in is cancelled during the GHES /meta probe', async t => {
+    const ghesEndpoint = 'https://ghes-cancel-probe.example.com/api/v3'
+    const dataStore = new InMemoryStore()
+    const secureStore = new AsyncInMemoryStore()
+    const accountsStore = new AccountsStore(dataStore, secureStore)
+    await accountsStore.getAll()
+    const signInStore = new SignInStore(accountsStore)
+    t.after(() => signInStore.reset())
+
+    const openInBrowser = t.mock.method(
+      shell,
+      'openInBrowser',
+      async () => true
+    )
+    const probe = deferred<Response>()
+    t.mock.method(globalThis, 'fetch', () => probe.promise)
+
+    signInStore.beginSignInForAccount(ghesEndpoint, 'octocat')
+    const pending = signInStore.authenticateWithBrowser()
+    signInStore.reset()
+    probe.resolve(
+      new Response(null, {
+        status: 200,
+        headers: { 'x-github-enterprise-version': '3.23.0' },
+      })
+    )
+    await pending
+
+    assert.strictEqual(openInBrowser.mock.callCount(), 0)
+    assert.strictEqual(signInStore.getState(), null)
   })
 })

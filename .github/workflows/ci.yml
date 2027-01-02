@@ -9,7 +9,7 @@ on:
   pull_request:
 
 env:
-  NODE_VERSION: 24.19.0
+  NODE_VERSION: 24.22.2
 
 jobs:
   lint:
@@ -24,11 +24,11 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: yarn
-      - run: yarn
-      - run: yarn validate-electron-version
-      - run: yarn lint
-      - run: yarn validate-changelog
+          cache: npm
+      - run: npm ci
+      - run: npm run validate-electron-version
+      - run: npm run lint
+      - run: npm run validate-changelog
       - name: Ensure a clean working directory
         run: git diff --name-status --exit-code
   build:
@@ -48,18 +48,20 @@ jobs:
       - name: Run desktop-trampoline tests
         run: |
           cd vendor/desktop-trampoline
-          yarn install
-          yarn test
+          npm ci
+          npm test
       - name: Build production app
-        run: yarn build:prod
+        run: npm run build:prod
         env:
           npm_config_arch: x64
           TARGET_ARCH: x64
       - name: Prepare testing environment
-        run: yarn test:setup
+        run: npm run test:setup
         env:
           npm_config_arch: x64
       - name: Run unit tests
-        run: yarn test:unit
+        # Git hook tests use Unix tools such as sleep from Git for Windows.
+        shell: bash
+        run: npm run test:unit
       - name: Run script tests
-        run: yarn test:script
+        run: npm run test:script

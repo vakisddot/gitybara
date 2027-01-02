@@ -3,7 +3,7 @@
 // This files contains CSS variables accessible to all selectors
 
 // Primer colors, see https://github.com/primer/primer-css/blob/master/modules/primer-support/lib/variables/color-system.scss
-@import '~primer-support/lib/variables/color-system.scss';
+@import 'primer-support/lib/variables/color-system.scss';
 
 // Extracted as a SCSS variable so that we can define the --overlay-background-color
 // on both the :root and the ::backdrop scope. The ::backdrop pseudo-element
@@ -62,6 +62,10 @@ $overlay-background-color: rgba(0, 0, 0, 0.4);
   // Colors used for the separator of commit message action buttons
   // (e.g. co-authors and Copilot buttons)
   --commit-message-action-button-separator-color: var(--box-border-color);
+
+  // Colors used by the Copilot-assisted commit panel
+  --copilot-commit-glow-color: #{rgba($blue, 0.14)};
+  --copilot-commit-accent-color: #{$blue};
 
   // Typography
   //

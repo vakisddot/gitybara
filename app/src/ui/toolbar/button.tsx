@@ -7,7 +7,6 @@ import { clamp } from '../../lib/clamp'
 import { createObservableRef } from '../lib/observable-ref'
 import { Tooltip, TooltipDirection, TooltipTarget } from '../lib/tooltip'
 import { AriaHasPopupType } from '../lib/aria-types'
-import { enableResizingToolbarButtons } from '../../lib/feature-flag'
 
 /** The button style. */
 export enum ToolbarButtonStyle {
@@ -20,7 +19,7 @@ export enum ToolbarButtonStyle {
 
 export interface IToolbarButtonProps {
   /** The primary button text, describing its function */
-  readonly title?: string
+  readonly title?: JSX.Element | string
 
   /** An optional description of the function of the button */
   readonly description?: JSX.Element | string
@@ -183,7 +182,6 @@ export class ToolbarButton extends React.Component<IToolbarButtonProps, {}> {
     const className = classNames(
       'toolbar-button',
       { 'has-progress': this.props.progressValue !== undefined },
-      { resizable: enableResizingToolbarButtons() },
       this.props.className
     )
 

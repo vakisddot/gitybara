@@ -20,7 +20,7 @@ interface IMarkdownFilePreviewProps {
 }
 
 const openLink = (url: string) => {
-  shell.openExternal(url)
+  shell.openInBrowser(url)
 }
 
 /** A full Markdown document, rendered using the app's isolated renderer. */

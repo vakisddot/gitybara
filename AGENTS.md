@@ -5,33 +5,28 @@ A fork of GitHub Desktop (Electron, TypeScript, React), renamed Gitybara. Read
 
 ## Running the app
 
-- Start it with the `Dev` profile, which runs `yarn start`. The profiles are in
-  `.gitybara/run.json` (read by Gitybara's Run button) and `.claude/run.json` (read by a Claude
-  Code runner). Keep the two files the same.
-- `yarn start` only runs an existing dev build, from `dist/Gitybara-dev-win32-x64`. If
-  that folder is missing, it exits with code 1. Use the `Rebuild` profile, or run
-  `node vendor/yarn-1.21.1.js build:dev` (about 3 minutes).
-- Rebuild after changing the product name (`app/package.json`) or the executable name
-  (`getWindowsIdentifierName()` in `script/dist-info.ts`). The dev build is named from
-  these, so an old build no longer matches.
-- `build:dev` deletes everything in `dist` first. `build:prod` and `package` do too, which removes
-  the dev build. After either, `yarn start` exits with code 1 ("Couldn't launch the app") until
-  you run the `Rebuild` profile again.
-- The dev server uses port 3000. Only one copy can run, so stop the app before starting it again.
+- Use the Dev profile (npm start). Keep the two profile files in .gitybara/run.json
+  and .claude/run.json identical.
+- Run npm ci to install dependencies. Electron Forge packages a missing dev
+  build on first start and watches the source while the app runs.
+- Rebuild with npm run build:dev after changes to app identity or native assets.
+  The Windows development build lives in dist/Gitybara-dev-win32-x64.
+- Both build:dev and build:prod clear dist before packaging.
 
 ## Checking changes
 
 - Types: `npx tsc --noEmit -p .` (about 20 seconds). For `script/`: `npx tsc --noEmit -p script/tsconfig.json`.
 - Tests: `node script/test.mjs <file or folder>`. Run the tests for what you touched.
+  On Windows, use Git Bash for the full suite. Some tests create symbolic links.
 - Format: `npx prettier --write <files>`.
 - Lint: `npx eslint --rulesdir ./eslint-rules <files>`.
-- Before pushing, run `yarn lint` (Prettier and ESLint over the whole repo). CI runs the same
+- Before pushing, run `npm run lint` (Prettier and ESLint over the whole repo). CI runs the same
   check and fails on any error.
 
 ## Releasing
 
 - Change the version only when asked, to the version you were given. If none was given, ask.
-  It is in `app/package.json`. Commit it on its own as "Set the app version to X.Y.Z" and push.
+  Keep app/package.json and app/package-lock.json in sync. Commit it on its own as "Set the app version to X.Y.Z" and push.
 - Tag that commit `vX.Y.Z` and push the tag. `.github/workflows/release.yml` checks that the tag
   matches the version, builds the Windows installer and creates a draft release.
 - When the run finishes, check the draft and publish it (`gh release edit vX.Y.Z --draft=false`).

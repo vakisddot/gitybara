@@ -17,7 +17,7 @@ For now they are Windows x64 only and unsigned, so Windows SmartScreen shows an
 
 ## Making a release
 
-1. Set `version` in [`app/package.json`](../../app/package.json) and commit it.
+1. Set `version` in [`app/package.json`](../../app/package.json) and sync the version in the app lockfile before committing.
 2. Tag the commit and push the tag. The tag must be `v` plus the version.
 
    ```sh
@@ -35,9 +35,8 @@ Publishing is what ships the update. See [Auto-update](#auto-update).
 To try the build without releasing, run the workflow by hand from the Actions
 tab. It uploads the installers as a workflow artifact only.
 
-To build locally, run `build:prod` and then `package`. The installer lands in
-`dist/`. Both delete what is already in `dist/`, including the dev build, so
-run the `Rebuild` profile again afterwards before `yarn start`.
+To build locally, run npm run build:prod and then npm run package. The installer lands in
+dist/. The production build clears the dev build. Run npm start to rebuild it.
 
 ## Auto-update
 
@@ -51,7 +50,7 @@ and has "Check for updates" in the About dialog.
 - **Only published releases count.** Drafts are invisible to `latest/download`.
   So are pre-releases, which is any version with a suffix like `-beta1`.
 - **Keep the file names.** `RELEASES` lists the `.nupkg` by the name Squirrel
-  gave it, so `script/package.ts` must not rename it.
+  gave it, so `script/forge-makers.ts` must not rename it.
 - **No deltas.** Every update downloads the full package, about 260 MB. Deltas
   need `DESKTOP_UPDATES_URL` set when packaging too, and a published release to
   build them from.
@@ -69,9 +68,8 @@ GitHub Desktop's:
 - **Usage stats.** `isUsageReportingEnabled` in
   [`stats-store.ts`](../../app/src/lib/stats/stats-store.ts) is `false`, and the
   checkbox in Preferences is hidden.
-- **Release notes.** `changelogEndpoint` in
-  [`release-notes.ts`](../../app/src/lib/release-notes.ts) is unset, so the
-  "What's new" notes stay empty.
+- **Release notes.** Gitybara has no changelog service. Its update prompt works
+  without release notes.
 - **GitHub Desktop's links.** Gitybara only registers its own OAuth callback.
   It doesn't take over `x-github-client` ("Open with GitHub Desktop") links, so
   GitHub Desktop keeps handling them if it is installed.

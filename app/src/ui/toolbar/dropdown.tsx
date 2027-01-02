@@ -15,7 +15,6 @@ import FocusTrap from 'focus-trap-react'
 import { Options as FocusTrapOptions } from 'focus-trap'
 import { TooltipTarget } from '../lib/tooltip'
 import { AriaHasPopupType } from '../lib/aria-types'
-import { enableResizingToolbarButtons } from '../../lib/feature-flag'
 
 export type DropdownState = 'open' | 'closed'
 
@@ -247,6 +246,7 @@ export class ToolbarDropdown extends React.Component<
 > {
   private innerButton = React.createRef<ToolbarButton>()
   private rootDiv = React.createRef<HTMLDivElement>()
+  private foldoutDiv = React.createRef<HTMLDivElement>()
   private focusTrapOptions: FocusTrapOptions
 
   public constructor(props: IToolbarDropdownProps) {
@@ -260,6 +260,12 @@ export class ToolbarDropdown extends React.Component<
       // we would lose the "source" of the event (keyboard vs pointer).
       clickOutsideDeactivates: false,
       escapeDeactivates: false,
+      fallbackFocus: () => {
+        if (this.foldoutDiv.current === null) {
+          throw new Error('Foldout container is not mounted')
+        }
+        return this.foldoutDiv.current
+      },
       returnFocusOnDeactivate: this.props.returnFocusOnDeactivate,
       onDeactivate: this.props.onDropdownFocusTrapDeactivate,
     }
@@ -370,7 +376,7 @@ export class ToolbarDropdown extends React.Component<
     }
 
     return {
-      position: enableResizingToolbarButtons() ? 'fixed' : 'absolute',
+      position: 'fixed',
       top: rect.bottom,
       left: 0,
       width: '100%',
@@ -418,6 +424,11 @@ export class ToolbarDropdown extends React.Component<
       return null
     }
 
+    const content = this.props.dropdownContentRenderer()
+    if (content === null) {
+      return null
+    }
+
     // The overlay has a -1 tab index because if it doesn't then focus will be put
     // on the body element when someone clicks on it and that causes the app menu
     // bar to instantly close before even receiving the onDropdownStateChanged
@@ -435,11 +446,12 @@ export class ToolbarDropdown extends React.Component<
           />
           <div
             className="foldout"
+            ref={this.foldoutDiv}
             style={this.getFoldoutStyle()}
             tabIndex={-1}
             onKeyDown={this.onFoldoutKeyDown}
           >
-            {this.props.dropdownContentRenderer()}
+            {content}
           </div>
         </div>
       </FocusTrap>
@@ -458,7 +470,6 @@ export class ToolbarDropdown extends React.Component<
   public render() {
     const className = classNames(
       'toolbar-dropdown',
-      { resizable: enableResizingToolbarButtons() },
       this.props.dropdownStyle === ToolbarDropdownStyle.MultiOption
         ? 'multi-option-style'
         : 'foldout-style',

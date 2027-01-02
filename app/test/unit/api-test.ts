@@ -1,7 +1,13 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert'
-import { API, getNextPagePathWithIncreasingPageSize } from '../../src/lib/api'
+import {
+  API,
+  getHTMLURL,
+  getNextPagePathWithIncreasingPageSize,
+  getOAuthAuthorizationURL,
+} from '../../src/lib/api'
 import { CopilotError } from '../../src/lib/copilot-error'
+import { APIError } from '../../src/lib/http'
 import * as URL from 'url'
 
 interface IPageInfo {
@@ -50,6 +56,111 @@ function assertNext(current: IPageInfo, expected: IPageInfo) {
 }
 
 describe('API', () => {
+  describe('getOAuthAuthorizationURL', () => {
+    it('asks which account to use when no login is expected', () => {
+      const url = new globalThis.URL(
+        getOAuthAuthorizationURL(
+          'https://api.github.com',
+          'csrf-state',
+          undefined,
+          false
+        )
+      )
+      assert.strictEqual(url.origin, 'https://github.com')
+      assert.strictEqual(url.searchParams.get('state'), 'csrf-state')
+      assert.strictEqual(url.searchParams.has('client_id'), true)
+      assert.ok(url.searchParams.get('scope'))
+      assert.strictEqual(url.searchParams.has('login'), false)
+      assert.strictEqual(url.searchParams.has('allow_signup'), false)
+      assert.strictEqual(url.searchParams.get('prompt'), 'select_account')
+    })
+
+    it('encodes the expected login and disables signup for targeted authentication', () => {
+      const url = new globalThis.URL(
+        getOAuthAuthorizationURL(
+          'https://enterprise.example.com/api/v3',
+          'csrf-state',
+          'mona+work&scope=admin',
+          false
+        )
+      )
+      assert.strictEqual(url.origin, 'https://enterprise.example.com')
+      assert.strictEqual(url.searchParams.get('login'), 'mona+work&scope=admin')
+      assert.strictEqual(url.searchParams.get('allow_signup'), 'false')
+      assert.strictEqual(url.searchParams.get('state'), 'csrf-state')
+      assert.notStrictEqual(url.searchParams.get('scope'), 'admin')
+      assert.strictEqual(url.searchParams.has('prompt'), false)
+    })
+  })
+  describe('getHTMLURL', () => {
+    it('maps the GitHub.com API endpoint to github.com', () => {
+      assert.equal(getHTMLURL('https://api.github.com'), 'https://github.com')
+    })
+
+    it('strips the API path from GitHub Enterprise Server endpoints', () => {
+      assert.equal(
+        getHTMLURL('https://ghe.example.com/api/v3'),
+        'https://ghe.example.com'
+      )
+      assert.equal(
+        getHTMLURL('http://ghe.example.com/api'),
+        'http://ghe.example.com'
+      )
+    })
+
+    it('preserves non-default ports for GitHub Enterprise Server', () => {
+      assert.equal(
+        getHTMLURL('https://ghe.example.com:8443/api/v3'),
+        'https://ghe.example.com:8443'
+      )
+      assert.equal(
+        getHTMLURL('http://ghe.example.com:8080/api/v3'),
+        'http://ghe.example.com:8080'
+      )
+    })
+
+    it('omits default ports for GitHub Enterprise Server', () => {
+      assert.equal(
+        getHTMLURL('https://ghe.example.com:443/api/v3'),
+        'https://ghe.example.com'
+      )
+    })
+
+    it('strips the api subdomain from ghe.com endpoints', () => {
+      assert.equal(
+        getHTMLURL('https://api.my-company.ghe.com/'),
+        'https://my-company.ghe.com/'
+      )
+    })
+
+    it('preserves non-default ports for ghe.com endpoints', () => {
+      assert.equal(
+        getHTMLURL('https://api.my-company.ghe.com:8443/'),
+        'https://my-company.ghe.com:8443/'
+      )
+    })
+
+    it('works when window is not defined (main process)', t => {
+      const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'window')
+      Reflect.deleteProperty(globalThis, 'window')
+      t.after(() => {
+        if (descriptor !== undefined) {
+          Object.defineProperty(globalThis, 'window', descriptor)
+        }
+      })
+
+      assert.equal(typeof window, 'undefined')
+      assert.equal(
+        getHTMLURL('https://ghe.example.com:8443/api/v3'),
+        'https://ghe.example.com:8443'
+      )
+      assert.equal(
+        getHTMLURL('https://api.my-company.ghe.com/'),
+        'https://my-company.ghe.com/'
+      )
+    })
+  })
+
   describe('getNextPagePathWithIncreasingPageSize', () => {
     it("returns null when there's no link header", () => {
       assert(getNextPagePathWithIncreasingPageSize(new Response()) === null)
@@ -225,6 +336,155 @@ describe('API', () => {
       )
 
       assert.equal(await api.fetchProtectedBranches('desktop', 'desktop'), null)
+    })
+  })
+
+  describe('agent merge enrollment', () => {
+    const createAPI = (response: Response) => {
+      const api = new API('https://api.github.com', 'token')
+      const requests = new Array<{
+        method: string
+        path: string
+        body?: object
+      }>()
+      Reflect.set(
+        api,
+        'request',
+        async (
+          _endpoint: string,
+          method: string,
+          path: string,
+          options: { body?: object }
+        ) => {
+          requests.push({ method, path, ...options })
+          return response
+        }
+      )
+      return { api, requests }
+    }
+
+    it('returns the enabled enrollment', async () => {
+      const enrollment = {
+        allowed_actions: ['fix_ci'],
+        created_at: '2026-12-15T18:09:51.741974534Z',
+        updated_at: '2026-12-15T18:09:51.741974534Z',
+        user: { id: 75402236 },
+      }
+      const { api, requests } = createAPI(
+        new Response(JSON.stringify(enrollment), { status: 200 })
+      )
+
+      assert.deepStrictEqual(
+        await api.fetchAgentMergeEnrollment('octo', 'repo', 1),
+        enrollment
+      )
+      assert.deepStrictEqual(requests, [
+        { method: 'GET', path: '/agents/repos/octo/repo/pulls/1/agent-merge' },
+      ])
+    })
+
+    it('returns null when the enrollment is not found', async () => {
+      const { api } = createAPI(
+        new Response(
+          JSON.stringify({
+            documentation_url: 'https://docs.github.com/rest',
+            message: 'Not found.',
+          }),
+          { status: 404 }
+        )
+      )
+
+      assert.equal(await api.fetchAgentMergeEnrollment('octo', 'repo', 1), null)
+    })
+
+    it('throws an APIError for other failures', async () => {
+      const { api } = createAPI(
+        new Response(JSON.stringify({ message: 'Forbidden' }), { status: 403 })
+      )
+
+      await assert.rejects(
+        () => api.fetchAgentMergeEnrollment('octo', 'repo', 1),
+        (e: unknown) => e instanceof APIError && e.responseStatus === 403
+      )
+    })
+
+    for (const [status, description, actions] of [
+      [201, 'enabling enrollment', ['fix_ci', 'resolve_merge_conflicts']],
+      [200, 'replacing enrollment', ['fix_ci', 'future_action']],
+    ] as const) {
+      it(`sends the complete action list when ${description}`, async () => {
+        const enrollment = {
+          allowed_actions: actions,
+          created_at: '2026-12-15T18:09:51Z',
+          updated_at: '2026-12-15T18:10:51Z',
+          user: { id: 123 },
+        }
+        const { api, requests } = createAPI(
+          new Response(JSON.stringify(enrollment), { status })
+        )
+
+        assert.deepStrictEqual(
+          await api.updateAgentMergeEnrollment('octo', 'repo', 1, actions),
+          enrollment
+        )
+        assert.deepStrictEqual(requests, [
+          {
+            method: 'PUT',
+            path: '/agents/repos/octo/repo/pulls/1/agent-merge',
+            body: { allowed_actions: actions },
+          },
+        ])
+      })
+    }
+
+    it('throws an APIError when the save returns 404', async () => {
+      const { api } = createAPI(
+        new Response(JSON.stringify({ message: 'Not found.' }), { status: 404 })
+      )
+
+      await assert.rejects(
+        () => api.updateAgentMergeEnrollment('octo', 'repo', 1, ['fix_ci']),
+        (e: unknown) => e instanceof APIError && e.responseStatus === 404
+      )
+    })
+
+    it('disables enrollment without parsing a 204 response', async () => {
+      const { api, requests } = createAPI(new Response(null, { status: 204 }))
+
+      await api.disableAgentMergeEnrollment('octo', 'repo', 1)
+
+      assert.deepStrictEqual(requests, [
+        {
+          method: 'DELETE',
+          path: '/agents/repos/octo/repo/pulls/1/agent-merge',
+        },
+      ])
+    })
+
+    it('throws an APIError when disabling returns 404', async () => {
+      const { api } = createAPI(
+        new Response(JSON.stringify({ message: 'Not found.' }), { status: 404 })
+      )
+
+      await assert.rejects(
+        () => api.disableAgentMergeEnrollment('octo', 'repo', 1),
+        (e: unknown) =>
+          e instanceof APIError &&
+          e.responseStatus === 404 &&
+          e.apiError?.message === 'Not found.'
+      )
+    })
+
+    it('throws an APIError when disabling returns an empty 404', async () => {
+      const { api } = createAPI(new Response(null, { status: 404 }))
+
+      await assert.rejects(
+        () => api.disableAgentMergeEnrollment('octo', 'repo', 1),
+        (e: unknown) =>
+          e instanceof APIError &&
+          e.responseStatus === 404 &&
+          e.apiError === null
+      )
     })
   })
 })

@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { Account, isDotComAccount } from '../../models/account'
+import { Account, isDotComAccount, isSameAccount } from '../../models/account'
 import { PreferencesTab } from '../../models/preferences'
 import { Dispatcher } from '../dispatcher'
 import { TabBar, TabBarType } from '../tab-bar'
@@ -67,7 +67,6 @@ import {
   setGitHookEnvShell,
   setHooksEnvEnabled,
 } from '../../lib/hooks/config'
-import { enableCopilotSdkCommitMessageGeneration } from '../../lib/feature-flag'
 import {
   DateFormat,
   TimeFormat,
@@ -80,13 +79,16 @@ import {
   setTimeFormatPreference,
   setNumberFormatPreference,
 } from '../../models/formatting-preferences'
-import {
-  enableCopilotAppHandoff,
-  enableFormattingPreferences,
-} from '../../lib/feature-flag'
 import { validateCopilotAppPath } from '../../lib/copilot-app'
+import {
+  CommitIdentityMode,
+  ICommitIdentityEdit,
+  ICommitIdentitySettings,
+  isValidManagedCommitIdentity,
+} from '../../lib/managed-commit-identity'
 
 interface IPreferencesProps {
+  readonly commitIdentitySettings: ICommitIdentitySettings
   readonly dispatcher: Dispatcher
   readonly accounts: ReadonlyArray<Account>
   readonly repository: Repository | null
@@ -130,6 +132,9 @@ interface IPreferencesProps {
 }
 
 interface IPreferencesState {
+  readonly commitIdentityMode: CommitIdentityMode
+  readonly manageExternalApplications: boolean
+  readonly commitIdentityEdits: ReadonlyArray<ICommitIdentityEdit>
   readonly selectedIndex: PreferencesTab
   readonly committerName: string
   readonly committerEmail: string
@@ -219,6 +224,10 @@ export class Preferences extends React.Component<
     super(props)
 
     this.state = {
+      commitIdentityMode: props.commitIdentitySettings.mode,
+      manageExternalApplications:
+        props.commitIdentitySettings.manageExternalApplications ?? false,
+      commitIdentityEdits: [],
       selectedIndex: this.props.initialSelectedTab || PreferencesTab.Accounts,
       committerName: '',
       committerEmail: '',
@@ -305,10 +314,8 @@ export class Preferences extends React.Component<
     ])
 
     // Kick off Copilot model list fetch (non-blocking)
-    if (this.isCopilotSdkEnabled) {
-      this.props.dispatcher.fetchCopilotModels()
-      this.props.dispatcher.fetchCopilotQuotaSnapshots()
-    }
+    this.props.dispatcher.fetchCopilotModels()
+    this.props.dispatcher.fetchCopilotQuotaSnapshots()
 
     const availableEditors = editors.map(e => e.editor) ?? null
     const availableShells = shells.map(e => e.shell) ?? null
@@ -394,7 +401,7 @@ export class Preferences extends React.Component<
         <div className="preferences-container">
           <TabBar
             onTabClicked={this.onTabClicked}
-            selectedIndex={this.tabToVisualIndex(this.state.selectedIndex)}
+            selectedIndex={this.state.selectedIndex}
             type={TabBarType.Vertical}
           >
             <span id={this.getTabId(PreferencesTab.Accounts)}>
@@ -405,12 +412,10 @@ export class Preferences extends React.Component<
               <Octicon className="icon" symbol={octicons.person} />
               Integrations
             </span>
-            {this.isCopilotSdkEnabled && (
-              <span id={this.getTabId(PreferencesTab.Copilot)}>
-                <Octicon className="icon" symbol={octicons.copilot} />
-                Copilot
-              </span>
-            )}
+            <span id={this.getTabId(PreferencesTab.Copilot)}>
+              <Octicon className="icon" symbol={octicons.copilot} />
+              Copilot
+            </span>
             <span id={this.getTabId(PreferencesTab.Git)}>
               <Octicon className="icon" symbol={octicons.gitCommit} />
               Git
@@ -483,12 +488,16 @@ export class Preferences extends React.Component<
 
   private onDotComSignIn = () => {
     this.props.onDismissed()
-    this.props.dispatcher.showDotComSignInDialog()
+    this.props.dispatcher.showAccountSettingsSignIn('dotcom')
   }
 
   private onEnterpriseSignIn = () => {
     this.props.onDismissed()
-    this.props.dispatcher.showEnterpriseSignInDialog()
+    this.props.dispatcher.showAccountSettingsSignIn('enterprise')
+  }
+
+  private onManageRepositories = (account: Account) => {
+    this.props.dispatcher.showManageAccountRepositories(account)
   }
 
   private onCopilotSignIn = () => {
@@ -550,6 +559,7 @@ export class Preferences extends React.Component<
             onDotComSignIn={this.onDotComSignIn}
             onEnterpriseSignIn={this.onEnterpriseSignIn}
             onLogout={this.onLogout}
+            onManageRepositories={this.onManageRepositories}
           />
         )
         break
@@ -589,7 +599,7 @@ export class Preferences extends React.Component<
             }
             accounts={this.props.accounts}
             byokProviders={this.props.byokProviders}
-            showBYOKSettings={this.shouldShowBYOKSettings()}
+            showBYOKSettings={true}
             onSignIn={this.onCopilotSignIn}
             onOpenCopilotPlans={this.onOpenCopilotPlans}
             onOpenCopilotFeatureSettings={this.onOpenCopilotFeatureSettings}
@@ -622,6 +632,14 @@ export class Preferences extends React.Component<
           <>
             {error}
             <Git
+              commitIdentityMode={this.state.commitIdentityMode}
+              manageExternalApplications={this.state.manageExternalApplications}
+              onManageExternalApplicationsChanged={
+                this.onManageExternalApplicationsChanged
+              }
+              managedIdentities={this.getManagedIdentities()}
+              onCommitIdentityModeChanged={this.onCommitIdentityModeChanged}
+              onManagedIdentityChanged={this.onManagedIdentityChanged}
               name={this.state.committerName}
               email={this.state.committerEmail}
               accounts={this.props.accounts}
@@ -973,10 +991,6 @@ export class Preferences extends React.Component<
     this.setState({ alwaysUseCopilotForConflictResolution: checked })
   }
 
-  private shouldShowBYOKSettings(): boolean {
-    return this.props.accounts.some(enableCopilotSdkCommitMessageGeneration)
-  }
-
   private onConfigureCustomProviders = () => {
     this.props.dispatcher.showPopup({
       type: PopupType.CopilotCustomProviders,
@@ -1001,7 +1015,12 @@ export class Preferences extends React.Component<
   }
 
   private renderFooter() {
-    const hasDisabledError = this.state.disallowedCharactersMessage != null
+    const hasDisabledError =
+      this.state.commitIdentityMode === 'git'
+        ? this.state.disallowedCharactersMessage != null
+        : this.getManagedIdentities().some(
+            identity => !isValidManagedCommitIdentity(identity)
+          )
 
     return (
       <DialogFooter>
@@ -1013,6 +1032,45 @@ export class Preferences extends React.Component<
     )
   }
 
+  private onCommitIdentityModeChanged = (
+    commitIdentityMode: CommitIdentityMode
+  ) => {
+    this.setState({ commitIdentityMode })
+  }
+
+  private onManageExternalApplicationsChanged = (
+    manageExternalApplications: boolean
+  ) => {
+    this.setState({ manageExternalApplications })
+  }
+
+  private getManagedIdentities() {
+    return this.props.commitIdentitySettings.identities.map(identity => {
+      const edit = this.state.commitIdentityEdits.find(e =>
+        isSameAccount(e, identity)
+      )
+      // Mirror how saving turns staged edits into overrides.
+      return {
+        ...identity,
+        ...edit,
+        nameOverridden: identity.nameOverridden || edit?.name !== undefined,
+        emailOverridden: identity.emailOverridden || edit?.email !== undefined,
+      }
+    })
+  }
+
+  private onManagedIdentityChanged = (edit: ICommitIdentityEdit) => {
+    this.setState(state => ({
+      commitIdentityEdits: [
+        ...state.commitIdentityEdits.filter(i => !isSameAccount(i, edit)),
+        {
+          ...state.commitIdentityEdits.find(i => isSameAccount(i, edit)),
+          ...edit,
+        },
+      ],
+    }))
+  }
+
   private onSave = async () => {
     const { dispatcher } = this.props
     const copilotAppPath = this.state.copilotAppPath.trim()
@@ -1020,7 +1078,6 @@ export class Preferences extends React.Component<
     const copilotAppPathChanged = copilotAppPath !== initialCopilotAppPath
 
     if (
-      enableCopilotAppHandoff() &&
       copilotAppPathChanged &&
       copilotAppPath.length > 0 &&
       !(await validateCopilotAppPath(copilotAppPath))
@@ -1037,15 +1094,29 @@ export class Preferences extends React.Component<
     try {
       let shouldRefreshAuthor = false
 
-      if (this.state.committerName !== this.state.initialCommitterName) {
+      if (
+        this.state.commitIdentityMode === 'git' &&
+        this.state.committerName !== this.state.initialCommitterName
+      ) {
         await setGlobalConfigValue('user.name', this.state.committerName)
         shouldRefreshAuthor = true
       }
 
-      if (this.state.committerEmail !== this.state.initialCommitterEmail) {
+      if (
+        this.state.commitIdentityMode === 'git' &&
+        this.state.committerEmail !== this.state.initialCommitterEmail
+      ) {
         await setGlobalConfigValue('user.email', this.state.committerEmail)
         shouldRefreshAuthor = true
       }
+
+      await dispatcher.updateCommitIdentitySettings(
+        this.state.commitIdentityMode,
+        this.state.commitIdentityMode === 'desktop'
+          ? this.state.commitIdentityEdits
+          : [],
+        this.state.manageExternalApplications
+      )
 
       if (this.props.repository !== null && shouldRefreshAuthor) {
         dispatcher.refreshAuthor(this.props.repository)
@@ -1128,7 +1199,7 @@ export class Preferences extends React.Component<
       dispatcher.setCustomShell(customShell)
     }
 
-    if (enableCopilotAppHandoff() && copilotAppPathChanged) {
+    if (copilotAppPathChanged) {
       await dispatcher.setCopilotAppPath(
         copilotAppPath.length === 0 ? null : copilotAppPath
       )
@@ -1196,46 +1267,26 @@ export class Preferences extends React.Component<
       this.state.alwaysUseCopilotForConflictResolution
     )
 
-    if (enableFormattingPreferences()) {
-      if (this.state.selectedDateFormat !== undefined) {
-        setDateFormatPreference(this.state.selectedDateFormat)
-      }
+    if (this.state.selectedDateFormat !== undefined) {
+      setDateFormatPreference(this.state.selectedDateFormat)
+    }
 
-      if (this.state.selectedTimeFormat !== undefined) {
-        setTimeFormatPreference(this.state.selectedTimeFormat)
-      }
+    if (this.state.selectedTimeFormat !== undefined) {
+      setTimeFormatPreference(this.state.selectedTimeFormat)
+    }
 
-      if (this.state.selectedNumberFormat !== undefined) {
-        setNumberFormatPreference(this.state.selectedNumberFormat)
-      }
+    if (this.state.selectedNumberFormat !== undefined) {
+      setNumberFormatPreference(this.state.selectedNumberFormat)
+    }
 
-      if (this.state.preferAbsoluteDates !== undefined) {
-        dispatcher.setPreferAbsoluteDates(this.state.preferAbsoluteDates)
-      }
+    if (this.state.preferAbsoluteDates !== undefined) {
+      dispatcher.setPreferAbsoluteDates(this.state.preferAbsoluteDates)
     }
 
     this.props.onDismissed()
   }
 
-  private onTabClicked = (visualIndex: number) => {
-    this.setState({ selectedIndex: this.visualIndexToTab(visualIndex) })
-  }
-
-  private get isCopilotSdkEnabled(): boolean {
-    return this.props.accounts.some(enableCopilotSdkCommitMessageGeneration)
-  }
-
-  private tabToVisualIndex(tab: PreferencesTab): number {
-    if (!this.isCopilotSdkEnabled && tab > PreferencesTab.Copilot) {
-      return tab - 1
-    }
-    return tab
-  }
-
-  private visualIndexToTab(index: number): PreferencesTab {
-    if (!this.isCopilotSdkEnabled && index >= PreferencesTab.Copilot) {
-      return index + 1
-    }
-    return index
+  private onTabClicked = (selectedIndex: number) => {
+    this.setState({ selectedIndex })
   }
 }

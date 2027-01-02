@@ -1,7 +1,6 @@
 import * as React from 'react'
 import type { IBYOKProvider } from '../../lib/copilot/byok'
 import { isGHES } from '../../lib/endpoint-capabilities'
-import { enableCopilotSdkCommitMessageGeneration } from '../../lib/feature-flag'
 import {
   type CopilotFeature,
   getCopilotAccountCacheKey,
@@ -19,6 +18,7 @@ import {
 } from '../../models/account'
 import { DialogContent, DialogPreferredFocusClassName } from '../dialog'
 import { CallToAction } from '../lib/call-to-action'
+import { LinkButton } from '../lib/link-button'
 import type { Model } from '../../lib/copilot/types'
 import { CopilotUserSettings } from './copilot-user-settings'
 import { SnapshotCard } from './snapshot-card'
@@ -77,7 +77,7 @@ export class CopilotPreferences extends React.Component<ICopilotPreferencesProps
     return (
       <DialogContent className="copilot-tab">
         <div className="copilot-tab-content">
-          <div className="copilot-section">
+          <div className="copilot-access-state">
             {this.renderAccessState(accessState)}
           </div>
         </div>
@@ -102,6 +102,7 @@ export class CopilotPreferences extends React.Component<ICopilotPreferencesProps
           this.props.onAlwaysUseCopilotForConflictResolutionChanged
         }
         onConfigureCustomProviders={this.props.onConfigureCustomProviders}
+        footer={this.renderOptOutLink()}
       />
     )
   }
@@ -123,6 +124,17 @@ export class CopilotPreferences extends React.Component<ICopilotPreferencesProps
             )}
           </div>
         </div>
+        {this.renderOptOutLink()}
+      </div>
+    )
+  }
+
+  private renderOptOutLink(): JSX.Element {
+    return (
+      <div className="copilot-tab-footer">
+        <LinkButton uri="https://gh.io/disable-copilot-in-github-desktop">
+          How to disable Copilot in GitHub Desktop
+        </LinkButton>
       </div>
     )
   }
@@ -159,7 +171,6 @@ export class CopilotPreferences extends React.Component<ICopilotPreferencesProps
   private getCopilotSettingsAccounts(): ReadonlyArray<Account> {
     return this.getCopilotAccounts().filter(
       account =>
-        enableCopilotSdkCommitMessageGeneration(account) &&
         account.isCopilotDesktopEnabled === true &&
         account.copilotLicenseType !== undefined &&
         account.copilotLicenseType !== CopilotLicenseTypeNoAccess

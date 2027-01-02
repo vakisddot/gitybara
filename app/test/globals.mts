@@ -4,7 +4,13 @@ import { mock } from 'node:test'
 
 // These constants are defined by Webpack at build time, but since tests aren't
 // built with Webpack we need to make sure these exist at runtime.
-const packageInfo = await import('../package.json')
+//
+// The import attribute is required: jsdom runs synchronous XMLHttpRequests in
+// a worker thread that inherits our `--import`s and rejects the import without
+// it, leaving the request to hang until jsdom's sync XHR timeout.
+const { default: packageInfo } = await import('../package.json', {
+  with: { type: 'json' },
+})
 
 Object.assign(globalThis, {
   __DEV__: false,
@@ -14,6 +20,8 @@ Object.assign(globalThis, {
   __APP_VERSION__: packageInfo.version,
   __RELEASE_CHANNEL__: 'development',
   __UPDATES_URL__: '',
+  __CHANGELOG_URL__:
+    'https://central.github.com/deployments/desktop/desktop/changelog.json',
   __SHA__: 'test',
   __DARWIN__: process.platform === 'darwin',
   __WIN32__: process.platform === 'win32',
@@ -43,6 +51,7 @@ Object.assign(globalThis, {
 mock.module('electron', {
   namedExports: {
     shell: {
+      openExternal: async () => {},
       // Consumed through `app-shell`'s `openPath`, which binds this eagerly at
       // import time, so it has to exist here for tests to be able to mock it.
       openPath: async () => '',

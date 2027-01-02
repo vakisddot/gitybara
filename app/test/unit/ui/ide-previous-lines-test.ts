@@ -25,6 +25,7 @@ const originalRequestFrame = window.requestAnimationFrame
 const originalCancelFrame = window.cancelAnimationFrame
 const originalScrollbarStyle = CodeMirror.defaults.scrollbarStyle
 const originalFocus = window.focus
+const originalMatchMedia = window.matchMedia
 const sizeProperties = [
   'offsetHeight',
   'offsetWidth',
@@ -172,7 +173,11 @@ function openContextMenu(code: Element) {
   assert.ok(event.defaultPrevented)
 }
 
+let reduceMotion = true
 beforeEach(() => {
+  // The synchronous assertions need widgets to close immediately.
+  reduceMotion = true
+  window.matchMedia = () => ({ matches: reduceMotion } as MediaQueryList)
   // jsdom has no text layout; these tests exercise document and widget behavior.
   window.Range.prototype.getBoundingClientRect = () => new window.DOMRect()
   window.Range.prototype.getClientRects = () => [] as unknown as DOMRectList
@@ -216,6 +221,7 @@ afterEach(() => {
   window.cancelAnimationFrame = originalCancelFrame
   CodeMirror.defaults.scrollbarStyle = originalScrollbarStyle
   window.focus = originalFocus
+  window.matchMedia = originalMatchMedia
   sizeProperties.forEach((key, i) => {
     const descriptor = originalSizes[i]
     if (descriptor) {
@@ -692,15 +698,9 @@ describe('Previous lines display', () => {
     const blockAt = (line: number) =>
       editor.lineInfo(line).widgets?.[0]?.node as HTMLElement | undefined
     const wait = (ms: number) => new Promise(r => setTimeout(r, ms))
-    let reduceMotion = false
 
     beforeEach(() => {
       reduceMotion = false
-      window.matchMedia = () => ({ matches: reduceMotion } as MediaQueryList)
-    })
-
-    afterEach(() => {
-      delete (window as Partial<Window>).matchMedia
     })
 
     it('grows the old lines open from nothing', async () => {

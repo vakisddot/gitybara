@@ -26,13 +26,14 @@ function getCheckoutArgs(progressCallback?: ProgressCallback) {
 }
 
 async function getBranchCheckoutArgs(branch: Branch) {
-  // Remote refs are starting points for -b: use the canonical ref so a leading
-  // dash isn't parsed as an option. Local branches need their short name to
-  // avoid detaching HEAD. The trailing -- separates paths, not branch targets.
+  // Keep -b and its value before --end-of-options. Remote starting points use
+  // canonical refs; local branches need short names to avoid detaching HEAD.
   return [
     ...(branch.type === BranchType.Remote
-      ? ['-b', branch.nameWithoutRemote, branch.ref]
-      : [branch.name]),
+      ? ['-b', branch.nameWithoutRemote]
+      : []),
+    '--end-of-options',
+    branch.type === BranchType.Remote ? branch.ref : branch.name,
     '--',
   ]
 }
@@ -214,7 +215,7 @@ export async function checkoutPaths(
   paths: ReadonlyArray<string>
 ): Promise<void> {
   await git(
-    ['checkout', 'HEAD', '--', ...paths],
+    ['--literal-pathspecs', 'checkout', 'HEAD', '--', ...paths],
     repository.path,
     'checkoutPaths'
   )
@@ -230,7 +231,7 @@ export async function checkoutConflictedFile(
   resolution: ManualConflictResolution
 ) {
   await git(
-    ['checkout', `--${resolution}`, '--', file.path],
+    ['--literal-pathspecs', 'checkout', `--${resolution}`, '--', file.path],
     repository.path,
     'checkoutConflictedFile'
   )

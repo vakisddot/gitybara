@@ -19,6 +19,7 @@ import {
   isDotCom,
   isGHE,
   isGHES,
+  supportsShortLivedTokens,
   updateEndpointVersion,
 } from './endpoint-capabilities'
 import {
@@ -28,7 +29,6 @@ import {
 import { HttpStatusCode } from './http-status-code'
 import { CopilotError, parseCopilotPaymentRequiredError } from './copilot-error'
 import { BypassReasonType } from '../ui/secret-scanning/bypass-push-protection-dialog'
-import { enableShortLivedTokens } from './feature-flag'
 
 const envEndpoint = process.env['DESKTOP_GITHUB_DOTCOM_API_ENDPOINT']
 const envHTMLURL = process.env['DESKTOP_GITHUB_DOTCOM_HTML_URL']
@@ -159,6 +159,16 @@ export interface IAPIRepository {
   readonly pushed_at: string
   readonly has_issues: boolean
   readonly archived: boolean
+}
+
+/** An enabled Copilot agent merge enrollment for a pull request. */
+export interface IAPIAgentMergeEnrollment {
+  /** The saved actions, which may include values Desktop doesn't know. */
+  readonly allowed_actions: ReadonlyArray<string>
+  readonly created_at: string
+  readonly updated_at: string
+  /** The user who enrolled the pull request. */
+  readonly user: { readonly id: number }
 }
 
 /** Information needed to clone a repository. */
@@ -798,6 +808,10 @@ function toGitHubIsoDateString(date: Date) {
   return date.toISOString().replace(/\.\d{3}Z$/, 'Z')
 }
 
+function getAgentMergePath(owner: string, name: string, prNumber: number) {
+  return `/agents/repos/${owner}/${name}/pulls/${prNumber}/agent-merge`
+}
+
 interface IAPIAliveSignedChannel {
   readonly channel_name: string
   readonly signed_channel: string
@@ -1006,6 +1020,25 @@ export class API {
       log.warn(`fetchRepository: an error occurred for '${owner}/${name}'`, e)
       return null
     }
+  }
+
+  /**
+   * Fetch a repo by its owner and name to find out whether the account can
+   * access it.
+   *
+   * Resolves to null when the repository isn't visible to the account (404).
+   * Unlike `fetchRepository`, any other failure (network errors, rate limits,
+   * server errors) is thrown so that it isn't mistaken for a lack of access.
+   */
+  public async fetchRepositoryIfAccessible(
+    owner: string,
+    name: string
+  ): Promise<IAPIFullRepository | null> {
+    const response = await this.ghRequest('GET', `repos/${owner}/${name}`)
+    if (response.status === HttpStatusCode.NotFound) {
+      return null
+    }
+    return parsedResponse<IAPIFullRepository>(response)
   }
 
   /**
@@ -1296,6 +1329,68 @@ export class API {
     } catch (e) {
       log.warn(`failed fetching PR for ${owner}/${name}/pulls/${prNumber}`, e)
       throw e
+    }
+  }
+
+  /**
+   * Fetch a pull request's enabled Copilot agent merge enrollment.
+   *
+   * Returns null for a 404, which means the pull request isn't enrolled but
+   * can also mean the account can't access agent merge for it. Throws an
+   * APIError for other failures.
+   */
+  public async fetchAgentMergeEnrollment(
+    owner: string,
+    name: string,
+    prNumber: number
+  ): Promise<IAPIAgentMergeEnrollment | null> {
+    const response = await this.ghRequest(
+      'GET',
+      getAgentMergePath(owner, name, prNumber)
+    )
+    if (response.status === HttpStatusCode.NotFound) {
+      return null
+    }
+    return parsedResponse<IAPIAgentMergeEnrollment>(response)
+  }
+
+  /**
+   * Enable Copilot agent merge or replace its complete allowed action list.
+   *
+   * Passes through actions Desktop doesn't recognize. Throws an APIError on
+   * failure.
+   */
+  public async updateAgentMergeEnrollment(
+    owner: string,
+    name: string,
+    prNumber: number,
+    allowedActions: ReadonlyArray<string>
+  ): Promise<IAPIAgentMergeEnrollment> {
+    const response = await this.ghRequest(
+      'PUT',
+      getAgentMergePath(owner, name, prNumber),
+      { body: { allowed_actions: allowedActions } }
+    )
+    return parsedResponse<IAPIAgentMergeEnrollment>(response)
+  }
+
+  /**
+   * Disable Copilot agent merge for a pull request.
+   *
+   * Throws an APIError on failure. A 404 can mean that the enrollment is
+   * absent or that the pull request isn't accessible.
+   */
+  public async disableAgentMergeEnrollment(
+    owner: string,
+    name: string,
+    prNumber: number
+  ): Promise<void> {
+    const response = await this.ghRequest(
+      'DELETE',
+      getAgentMergePath(owner, name, prNumber)
+    )
+    if (!response.ok) {
+      await parsedResponse<unknown>(response)
     }
   }
 
@@ -2328,7 +2423,8 @@ export function getEndpointForRepository(url: string): string {
  * Get the URL for the HTML site. For example:
  *
  * https://api.github.com -> https://github.com
- * http://github.mycompany.com/api -> http://github.mycompany.com/
+ * http://github.mycompany.com/api -> http://github.mycompany.com
+ * https://github.mycompany.com:8443/api/v3 -> https://github.mycompany.com:8443
  */
 export function getHTMLURL(endpoint: string): string {
   if (envHTMLURL !== undefined) {
@@ -2347,7 +2443,7 @@ export function getHTMLURL(endpoint: string): string {
     return 'https://github.com'
   } else {
     if (isGHE(endpoint)) {
-      const url = new window.URL(endpoint)
+      const url = new URL.URL(endpoint)
 
       url.pathname = '/'
 
@@ -2358,8 +2454,9 @@ export function getHTMLURL(endpoint: string): string {
       return url.toString()
     }
 
-    const parsed = URL.parse(endpoint)
-    return `${parsed.protocol}//${parsed.hostname}`
+    // Use the origin rather than the hostname so that GitHub Enterprise
+    // Server instances running on a non-default port retain their port.
+    return new URL.URL(endpoint).origin
   }
 }
 
@@ -2391,29 +2488,34 @@ export function getDotComAPIEndpoint(): string {
   return 'https://api.github.com'
 }
 
-/** Get the account for the endpoint. */
-export function getAccountForEndpoint(
-  accounts: ReadonlyArray<Account>,
-  endpoint: string
-): Account | null {
-  return accounts.find(a => a.endpoint === endpoint) || null
-}
-
+/**
+ * Build an OAuth authorization URL.
+ *
+ * Supplying a login requests that account and disables sign-up. The caller
+ * must still verify the identity returned by OAuth.
+ */
 export function getOAuthAuthorizationURL(
   endpoint: string,
   state: string,
-  shortLived = enableShortLivedTokens()
+  login: string | undefined,
+  shortLived: boolean
 ): string {
   const urlBase = getHTMLURL(endpoint)
   const scope = encodeURIComponent(
-    (shortLived && !isGHES(endpoint)
+    (shortLived && supportsShortLivedTokens(endpoint)
       ? [...oauthScopes, 'offline_access']
       : oauthScopes
     ).join(' ')
   )
+  // Without a specific login, let the user pick which of their browser's
+  // GitHub sessions to sign in with rather than silently using the active one.
+  const accountParameters =
+    login === undefined
+      ? '&prompt=select_account'
+      : `&login=${encodeURIComponent(login)}&allow_signup=false`
 
   return new window.URL(
-    `/login/oauth/authorize?client_id=${ClientID}&scope=${scope}&state=${state}`,
+    `/login/oauth/authorize?client_id=${ClientID}&scope=${scope}&state=${state}${accountParameters}`,
     urlBase
   ).toString()
 }
@@ -2425,6 +2527,47 @@ function tryUpdateEndpointVersionFromResponse(
   const gheVersion = response.headers.get('x-github-enterprise-version')
   if (gheVersion !== null) {
     updateEndpointVersion(endpoint, gheVersion)
+  }
+}
+
+/**
+ * Probe an Enterprise Server endpoint's `/meta` route with an unauthenticated
+ * `HEAD` request so `x-github-enterprise-version` is cached before features
+ * that depend on host capabilities.
+ *
+ * Failures are logged and ignored so callers can fall back to the cached or
+ * assumed capability set.
+ */
+export async function probeEndpointVersion(
+  endpoint: string,
+  timeoutMs = 5_000
+): Promise<void> {
+  if (!isGHES(endpoint)) {
+    return
+  }
+
+  // Add a unique identifier to the URL to make sure our certificate error
+  // suppression only catches this request.
+  const metaUrl = new window.URL(`${endpoint.replace(/\/+$/, '')}/meta`)
+  metaUrl.searchParams.set('ghd', crypto.randomUUID())
+  const url = metaUrl.toString()
+
+  suppressCertificateErrorFor(url)
+  try {
+    const response = await fetch(url, {
+      method: 'HEAD',
+      headers: { 'User-Agent': getUserAgent() },
+      signal: AbortSignal.timeout(timeoutMs),
+      credentials: 'omit',
+      redirect: 'error',
+      cache: 'no-store',
+    })
+
+    tryUpdateEndpointVersionFromResponse(endpoint, response)
+  } catch (error) {
+    log.debug(`probeEndpointVersion: failed with endpoint ${endpoint}`, error)
+  } finally {
+    clearCertificateErrorSuppressionFor(url)
   }
 }
 

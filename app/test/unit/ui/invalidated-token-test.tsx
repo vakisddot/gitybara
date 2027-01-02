@@ -54,11 +54,8 @@ describe('Session recovery dialog', () => {
     it(`offers sign-in after signing out (${endpoint})`, () => {
       const actions: string[] = []
       const dispatcher = {
-        showDotComSignInDialog: async () => {
-          actions.push('dotcom')
-        },
-        showEnterpriseSignInDialog: async (url?: string) => {
-          actions.push(url ?? '')
+        showAccountSignInDialog: async (endpoint: string, login: string) => {
+          actions.push(`${endpoint} ${login}`)
         },
       }
       view = render(
@@ -69,17 +66,13 @@ describe('Session recovery dialog', () => {
         />
       )
       assert.ok(screen.getByText(/you have been signed out/))
+      assert.ok(screen.getByText('octocat'))
       fireEvent.click(screen.getByRole('button', { name: 'Yes', hidden: true }))
-      assert.deepEqual(actions, [
-        'dismiss',
-        endpoint === 'https://api.github.com'
-          ? 'dotcom'
-          : 'https://github.example.com',
-      ])
+      assert.deepEqual(actions, ['dismiss', `${endpoint} octocat`])
     })
   }
 
-  it('dismisses sign-in while leaving the account signed out', async () => {
+  it('dismisses sign-in while leaving the account signed out', async t => {
     let dismissed = 0
     let signIns = 0
     const account = new Account(
@@ -96,8 +89,7 @@ describe('Session recovery dialog', () => {
         <InvalidatedToken
           account={account}
           dispatcher={{
-            showDotComSignInDialog: () => assert.fail('Unexpected sign-in'),
-            showEnterpriseSignInDialog: () => assert.fail('Unexpected sign-in'),
+            showAccountSignInDialog: () => assert.fail('Unexpected sign-in'),
           }}
           onDismissed={() => dismissed++}
         />
@@ -113,12 +105,14 @@ describe('Session recovery dialog', () => {
         onDotComSignIn={() => signIns++}
         onEnterpriseSignIn={() => assert.fail('Unexpected Enterprise sign-in')}
         onLogout={() => assert.fail('Account should already be signed out')}
+        onManageRepositories={() => assert.fail('Unexpected manage')}
       />
     )
     assert.equal(screen.queryByText('Octocat'), null)
-    fireEvent.click(
-      screen.getByRole('button', { name: /sign into GitHub.com/i })
-    )
-    assert.equal(signIns, 1)
+    const { ipcRenderer } = await import('electron')
+    // Pick the first item ("GitHub.com") in the Add account menu.
+    t.mock.method(ipcRenderer, 'invoke', async () => [0])
+    fireEvent.click(screen.getByRole('button', { name: /add account/i }))
+    await waitFor(() => assert.equal(signIns, 1))
   })
 })

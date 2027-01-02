@@ -79,7 +79,6 @@ export function getReleaseSummary(
     latestVersion: latestRelease.version,
     datePublished: formatDate(new Date(latestRelease.pub_date), {
       time: false,
-      dateStyle: 'long',
     }),
     pretext,
     enhancements,
@@ -89,38 +88,45 @@ export function getReleaseSummary(
   }
 }
 
-/**
- * Where to fetch the changelog from. GitHub Desktop's changelog lists its own
- * releases, which don't apply to Gitybara, so there is none until Gitybara
- * publishes one and this points at it.
- */
-const changelogEndpoint: string | undefined = undefined
-
 export async function getChangeLog(
   limit?: number
-): Promise<ReadonlyArray<ReleaseMetadata>> {
-  if (changelogEndpoint === undefined) {
+): Promise<ReadonlyArray<ReleaseMetadata> | null> {
+  if (__CHANGELOG_URL__ === undefined) {
     return []
   }
 
-  const changelogURL = new URL(changelogEndpoint)
+  try {
+    const changelogURL = new URL(__CHANGELOG_URL__)
 
-  if (__RELEASE_CHANNEL__ === 'beta' || __RELEASE_CHANNEL__ === 'test') {
-    changelogURL.searchParams.set('env', __RELEASE_CHANNEL__)
-  }
+    if (__RELEASE_CHANNEL__ === 'beta' || __RELEASE_CHANNEL__ === 'test') {
+      changelogURL.searchParams.set('env', __RELEASE_CHANNEL__)
+    }
 
-  if (limit !== undefined) {
-    changelogURL.searchParams.set('limit', limit.toString())
-  }
+    if (limit !== undefined) {
+      changelogURL.searchParams.set('limit', limit.toString())
+    }
 
-  const response = await fetch(changelogURL.toString(), {
-    headers: { 'user-agent': getUserAgent() },
-  })
-  if (response.ok) {
-    const releases: ReadonlyArray<ReleaseMetadata> = await response.json()
+    const response = await fetch(changelogURL.toString(), {
+      headers: { 'user-agent': getUserAgent() },
+    })
+
+    if (!response.ok) {
+      log.warn(
+        `[ReleaseNotes] failed to fetch changelog: HTTP ${response.status}`
+      )
+      return null
+    }
+
+    const releases: unknown = await response.json()
+    if (!Array.isArray(releases)) {
+      log.warn('[ReleaseNotes] unexpected changelog payload: expected an array')
+      return null
+    }
+
     return releases
-  } else {
-    return []
+  } catch (e) {
+    log.error('[ReleaseNotes] failed to fetch changelog', e)
+    return null
   }
 }
 
@@ -128,7 +134,7 @@ export async function generateReleaseSummary(
   version?: string
 ): Promise<ReadonlyArray<ReleaseSummary>> {
   const lastTenReleases = await getChangeLog()
-  if (lastTenReleases.length === 0) {
+  if (lastTenReleases === null || lastTenReleases.length === 0) {
     return []
   }
 
@@ -173,6 +179,10 @@ export async function generateDevReleaseSummary(): Promise<
 > {
   // Remove version if want to use latest version in your dev build
   const releases = [...(await generateReleaseSummary('3.0.0'))]
+
+  if (releases.length === 0) {
+    return releases
+  }
 
   const pretextDraft = await readFile(
     Path.join(__dirname, 'static', 'pretext-draft.md'),

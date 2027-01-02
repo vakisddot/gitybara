@@ -62,9 +62,7 @@ function makeAccount(options: IAccountOptions = {}): Account {
     'free',
     'https://copilot-proxy.githubusercontent.com',
     isCopilotDesktopEnabled,
-    options.features ?? [
-      'desktop_enable_copilot_sdk_commit_message_generation',
-    ],
+    options.features ?? [],
     copilotLicenseType
   )
 }
@@ -355,6 +353,33 @@ function getCostDetailsValue(container: HTMLElement, label: string): string {
 }
 
 describe('CopilotPreferences', () => {
+  it('pins the opt-out link below the scrollable settings while models load', () => {
+    const view = render(
+      <CopilotPreferences
+        {...defaults()}
+        accounts={[makeAccount()]}
+        copilotModelsByAccount={new Map()}
+      />
+    )
+
+    assert.ok(screen.getByText('Loading available models…'))
+    const optOutLink = screen.getByRole('link', {
+      name: 'How to disable Copilot in GitHub Desktop',
+    })
+    assert.strictEqual(
+      optOutLink.getAttribute('href'),
+      'https://gh.io/disable-copilot-in-github-desktop'
+    )
+    const settingsScroll = view.container.querySelector(
+      '.copilot-settings-scroll'
+    )
+    assert.ok(settingsScroll instanceof HTMLElement)
+    const footer = view.container.querySelector('.copilot-tab-footer')
+    assert.ok(footer instanceof HTMLElement)
+    assert.strictEqual(footer.contains(optOutLink), true)
+    assert.strictEqual(settingsScroll.nextElementSibling, footer)
+  })
+
   it('shows sign-in call to action when no account is available', () => {
     let called = 0
 
@@ -493,6 +518,12 @@ describe('CopilotPreferences', () => {
         'A Copilot license is available for your account, but "Copilot in GitHub Desktop" is disabled in your Copilot feature settings.'
       )
     )
+    assert.strictEqual(
+      screen.queryByRole('link', {
+        name: 'How to disable Copilot in GitHub Desktop',
+      }),
+      null
+    )
 
     fireEvent.click(
       screen.getByRole('button', { name: 'Open Copilot feature settings' })
@@ -534,6 +565,11 @@ describe('CopilotPreferences', () => {
     assert.ok(screen.getByText('https://octocorp.ghe.com/'))
     assert.strictEqual(screen.queryByText('@mona'), null)
     assert.strictEqual(screen.queryByText('View Copilot plans'), null)
+    assert.ok(
+      screen.getByRole('link', {
+        name: 'How to disable Copilot in GitHub Desktop',
+      })
+    )
   })
 
   it('renders Snapshot cards instead of model settings for multiple Copilot accounts', () => {
@@ -565,6 +601,17 @@ describe('CopilotPreferences', () => {
     assert.ok(screen.getByText('@mona'))
     assert.ok(screen.getByText('@octo (Octo Cat)'))
     assert.ok(screen.getByText('https://octocorp.ghe.com/'))
+    const optOutLink = screen.getByRole('link', {
+      name: 'How to disable Copilot in GitHub Desktop',
+    })
+    const settingsScroll = view.container.querySelector(
+      '.copilot-settings-scroll'
+    )
+    assert.ok(settingsScroll instanceof HTMLElement)
+    const footer = view.container.querySelector('.copilot-tab-footer')
+    assert.ok(footer instanceof HTMLElement)
+    assert.strictEqual(footer.contains(optOutLink), true)
+    assert.strictEqual(settingsScroll.nextElementSibling, footer)
     assert.strictEqual(
       view.container.querySelector('.copilot-model-picker'),
       null
@@ -575,7 +622,7 @@ describe('CopilotPreferences', () => {
     )
   })
 
-  it('excludes accounts without Copilot SDK access from settings', () => {
+  it('includes licensed Desktop-enabled accounts without SDK rollout flags', () => {
     render(
       <CopilotPreferences
         {...defaults()}
@@ -593,13 +640,9 @@ describe('CopilotPreferences', () => {
       />
     )
 
-    assert.ok(screen.getAllByRole('button', { name: /Auto/ }).length > 0)
     assert.ok(screen.getByText('Mona Lisa'))
-    assert.strictEqual(screen.queryByText('@octo (Octo Cat)'), null)
-    assert.strictEqual(
-      screen.queryByRole('heading', { name: 'GitHub Enterprise' }),
-      null
-    )
+    assert.ok(screen.getByText('@octo (Octo Cat)'))
+    assert.ok(screen.getByRole('heading', { name: 'GitHub Enterprise' }))
   })
 
   it('makes multiple account Snapshot cards scrollable', () => {
@@ -1336,6 +1379,218 @@ describe('CopilotPreferences', () => {
           }),
         },
       ])
+    })
+  })
+
+  describe('assisted commits model picker', () => {
+    let previousPreviewFeatures: string | undefined
+
+    beforeEach(() => {
+      previousPreviewFeatures = process.env.GITHUB_DESKTOP_PREVIEW_FEATURES
+      process.env.GITHUB_DESKTOP_PREVIEW_FEATURES = '1'
+    })
+
+    afterEach(() => {
+      if (previousPreviewFeatures === undefined) {
+        delete process.env.GITHUB_DESKTOP_PREVIEW_FEATURES
+      } else {
+        process.env.GITHUB_DESKTOP_PREVIEW_FEATURES = previousPreviewFeatures
+      }
+    })
+
+    it('keeps each model setting with its own details and controls in a separate section', () => {
+      const view = render(
+        <CopilotPreferences
+          {...defaults()}
+          selectedCopilotModelsByAccount={selectionsForDefaultAccount({
+            'assisted-commit': 'usage-billed-model',
+          })}
+        />
+      )
+      const sections = getModelPickerButtons(view.container).map(button => {
+        const section = button.closest('.copilot-section')
+        assert.ok(section instanceof HTMLElement)
+        assert.strictEqual(
+          section.querySelectorAll('.copilot-model-picker').length,
+          1
+        )
+        return section
+      })
+      assert.strictEqual(sections.length, 3)
+      assert.strictEqual(new Set(sections).size, 3)
+      assert.ok(
+        within(sections[0]).getByText(
+          'Learn more about generating commit messages.'
+        )
+      )
+      assert.ok(
+        within(sections[1]).getByText('Lightweight model. Use of credits: low')
+      )
+      assert.ok(
+        within(sections[2]).getByText(
+          'Model changes apply to future conflict resolutions.'
+        )
+      )
+      assert.ok(
+        within(sections[2]).getByRole('checkbox', {
+          name: /Always use Copilot when conflicts are detected/i,
+        })
+      )
+    })
+
+    for (const darwin of [true, false]) {
+      it(`renders three independently selected, platform-labeled pickers (darwin=${darwin})`, t => {
+        const previousDarwin = __DARWIN__
+        Object.assign(globalThis, { __DARWIN__: darwin })
+        t.after(() => Object.assign(globalThis, { __DARWIN__: previousDarwin }))
+        const view = render(
+          <CopilotPreferences
+            {...defaults()}
+            selectedCopilotModelsByAccount={selectionsForDefaultAccount({
+              'commit-message-generation': 'claude-sonnet',
+              'conflict-resolution': 'auto',
+              'assisted-commit': 'usage-billed-model',
+            })}
+          />
+        )
+
+        assert.ok(
+          screen.getByText(
+            darwin ? 'Commit Message Generation' : 'Commit message generation'
+          )
+        )
+        assert.ok(
+          screen.getByText(
+            darwin ? 'Conflict Resolution' : 'Conflict resolution'
+          )
+        )
+        assert.ok(
+          screen.getByText(darwin ? 'Assisted Commits' : 'Assisted commits')
+        )
+        assert.deepStrictEqual(
+          getModelPickerButtons(view.container).map(
+            button => button.textContent
+          ),
+          ['Claude Sonnet (2x)', 'Usage Billed Model', 'Auto (default)']
+        )
+        assert.ok(screen.getByText('Lightweight model. Use of credits: low'))
+      })
+    }
+
+    for (const byok of [false, true]) {
+      it(`reports the assisted feature and owning account for a ${
+        byok ? 'BYOK' : 'built-in'
+      } selection`, async () => {
+        const account = makeAccount({
+          endpoint: 'https://api.octocorp.ghe.com',
+          id: 2,
+          login: 'octo',
+        })
+        const changed: Array<{
+          account: Account
+          feature: CopilotFeature
+          model: string | null
+        }> = []
+        const view = render(
+          <CopilotPreferences
+            {...defaults()}
+            accounts={[account]}
+            copilotModelsByAccount={
+              new Map([[getCopilotAccountCacheKey(account), models]])
+            }
+            byokProviders={[ollamaProvider]}
+            onSelectedCopilotModelChanged={(account, feature, model) =>
+              changed.push({ account, feature, model })
+            }
+          />
+        )
+        const button = getModelPickerButtons(view.container)[1]
+        assert.ok(button)
+        fireEvent.click(button)
+        const popover = document.querySelector('.popover-dropdown-content')
+        assert.ok(popover instanceof HTMLElement)
+        const option = await within(popover).findByText(
+          byok ? 'Llama 3' : 'Claude Sonnet (2x)'
+        )
+        fireEvent.click(option)
+
+        assert.deepStrictEqual(changed, [
+          {
+            account,
+            feature: 'assisted-commit',
+            model: encodeModelKey(
+              byok
+                ? {
+                    kind: 'byok',
+                    providerId: ollamaProvider.id,
+                    modelId: 'llama3',
+                  }
+                : { kind: 'copilot', modelId: 'claude-sonnet' }
+            ),
+          },
+        ])
+      })
+    }
+
+    for (const selection of [
+      undefined,
+      'deleted-model',
+      'byok:missing-provider:missing-model',
+    ]) {
+      it(`uses the normal default for ${
+        selection ?? 'an absent selection'
+      }, not the ordinary preference`, () => {
+        const view = render(
+          <CopilotPreferences
+            {...defaults()}
+            selectedCopilotModelsByAccount={selectionsForDefaultAccount({
+              'commit-message-generation': 'claude-sonnet',
+              ...(selection === undefined
+                ? {}
+                : { 'assisted-commit': selection }),
+            })}
+          />
+        )
+        const button = getModelPickerButtons(view.container)[1]
+        assert.ok(button)
+        assert.strictEqual(button.textContent, 'Auto (default)')
+      })
+    }
+
+    it('shows the assisted picker for a production account in the rollout', t => {
+      const previousChannel = __RELEASE_CHANNEL__
+      Object.assign(globalThis, { __RELEASE_CHANNEL__: 'production' })
+      t.after(() => {
+        Object.assign(globalThis, { __RELEASE_CHANNEL__: previousChannel })
+      })
+      delete process.env.GITHUB_DESKTOP_PREVIEW_FEATURES
+      const view = render(
+        <CopilotPreferences
+          {...defaults()}
+          accounts={[
+            makeAccount({ features: ['desktop_copilot_assisted_commits'] }),
+          ]}
+        />
+      )
+      assert.strictEqual(getModelPickerButtons(view.container).length, 3)
+      assert.ok(screen.getByText(/Assisted [Cc]ommits/))
+    })
+
+    it('hides the assisted picker when the feature is disabled', () => {
+      delete process.env.GITHUB_DESKTOP_PREVIEW_FEATURES
+      const view = render(<CopilotPreferences {...defaults()} />)
+      assert.strictEqual(getModelPickerButtons(view.container).length, 2)
+      assert.strictEqual(screen.queryByText(/Assisted [Cc]ommits/), null)
+      const modelSection = getModelPickerButton(view.container).closest(
+        '.copilot-section'
+      )
+      assert.ok(modelSection instanceof HTMLElement)
+      assert.strictEqual(
+        modelSection.parentElement?.querySelectorAll(
+          ':scope > .copilot-section'
+        ).length,
+        2
+      )
     })
   })
 })

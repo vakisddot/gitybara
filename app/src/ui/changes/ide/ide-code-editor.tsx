@@ -169,9 +169,9 @@ async function loadMode(path: string): Promise<string | null> {
   }
 
   try {
+    // esbuild needs a relative path to bundle all modes used by the editor.
     await import(
-      /* webpackInclude: /[\\/]([\w.-]+)[\\/]\1\.js$/ */
-      `codemirror/mode/${info.mode}/${info.mode}`
+      `../../../../node_modules/codemirror/mode/${info.mode}/${info.mode}.js`
     )
   } catch (e) {
     log.error(`Failed to load the ${info.mode} mode`, e)

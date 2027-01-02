@@ -2,12 +2,12 @@
   "profiles": [
     {
       "name": "Dev",
-      "run": ["node", "vendor/yarn-1.21.1.js", "start"]
+      "run": ["npm", "start"]
     },
     {
       "name": "Rebuild",
-      "build": ["node", "vendor/yarn-1.21.1.js", "build:dev"],
-      "run": ["node", "vendor/yarn-1.21.1.js", "start"]
+      "build": ["cmd.exe", "/d", "/c", "npm", "run", "build:dev"],
+      "run": ["npm", "start"]
     }
   ]
 }
